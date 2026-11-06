@@ -1,0 +1,32 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "displayName": "Windows x64 (Visual Studio 2022)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "love-debug",
+      "configurePreset": "windows-x64",
+      "configuration": "Debug",
+      "targets": ["love"]
+    },
+    {
+      "name": "love-release",
+      "configurePreset": "windows-x64",
+      "configuration": "Release",
+      "targets": ["love"]
+    },
+    {
+      "name": "dist-windows",
+      "configurePreset": "windows-x64",
+      "configuration": "Release",
+      "targets": ["dist"]
+    }
+  ]
+}

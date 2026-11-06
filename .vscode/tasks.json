@@ -1,0 +1,70 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Configure LÖVE",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--preset", "windows-x64"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Build LÖVE",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "--preset", "love-debug"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": "Configure LÖVE",
+            "problemMatcher": "$msCompile",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "Build LÖVE (Release)",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "--preset", "love-release"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": "Configure LÖVE",
+            "problemMatcher": "$msCompile",
+            "group": {
+                "kind": "build",
+                "isDefault": false
+            }
+        },
+        {
+            "label": "Package Shift Happens (Windows)",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "--preset", "dist-windows"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": "Build LÖVE (Release)",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Run Shift Happens",
+            "type": "process",
+            "command": "${workspaceFolder}\\build\\love\\Debug\\love.exe",
+            "args": ["${workspaceFolder}\\shifthappens"],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PATH": "${workspaceFolder}\\extlibs;${env:PATH}"
+                }
+            },
+            "dependsOn": "Build LÖVE",
+            "problemMatcher": []
+        }
+    ]
+}

@@ -1,0 +1,20 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Shift Happens (DEBUG)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}\\build\\love\\Debug\\love.exe",
+            "args": ["${workspaceFolder}\\shifthappens"],
+            "cwd": "${workspaceFolder}",
+            "environment": [
+                {
+                    "name": "PATH",
+                    "value": "${workspaceFolder}\\extlibs;${env:PATH}"
+                }
+            ],
+            "preLaunchTask": "Build LÖVE"
+        }
+    ]
+}
