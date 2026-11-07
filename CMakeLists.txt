@@ -63,3 +63,4 @@ add_custom_target(dist
     DEPENDS love
     VERBATIM
 )
+

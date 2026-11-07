@@ -33,6 +33,11 @@ uses the native C++ debugger; it does not provide Lua breakpoints.
 The game uses LuaJIT FFI to load `extlibs\maze.dll`, so the run configurations
 add `extlibs` to `PATH`. Keep the DLL compatible with the x64 build.
 
+The maze is generated once at startup. Its distance colors transition back and
+forth between two gradients. Change `transition_interval` in
+`shifthappens\main.lua` to set the duration of each transition in seconds, and
+edit `gradients` to change the near and far RGB colors (values from 0 to 1).
+
 ## Windows distribution
 
 Run the **Package Shift Happens (Windows)** VS Code task, or:
