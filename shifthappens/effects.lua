@@ -1,0 +1,151 @@
+-- Visual/text feedback: particle bursts for collect/hazard events and
+-- floating commentary lines (sourced from init.json) tied to game events.
+local Effects = {}
+Effects.__index = Effects
+local AURA_FRAME_SIZE = 192
+local AURA_LIFETIME = 30 / 24
+local AURA_BOOK_CAP = 10
+
+local EVENT_COMMENTS = {
+  snake_bite = {"that's a nope rope,", "snaek!"},
+  snake_constricts = {"snaek!", "that's a nope rope,"},
+  book_collected = {"found a good book"},
+  cheese_collected = {"nice, cheese"},
+  mouse_found = {"give a mouse a cookie..."},
+  shift_up = {"shift happens"},
+  shift_down = {"shift happens"},
+  path_step = {"keep going!"},
+}
+
+function Effects.new(particle_images)
+  local self = setmetatable({}, Effects)
+  self.images = particle_images or {}
+  self.systems = {}
+  self.texts = {}
+  self.image_quads = {}
+  for _, image in ipairs(self.images) do
+    local width, height = image:getDimensions()
+    if width == 960 and height == 1152 then
+      local quads = {}
+      for row = 0, 5 do
+        for column = 0, 4 do
+          quads[#quads + 1] = love.graphics.newQuad(
+            column * AURA_FRAME_SIZE, row * AURA_FRAME_SIZE,
+            AURA_FRAME_SIZE, AURA_FRAME_SIZE, width, height)
+        end
+      end
+      self.image_quads[image] = quads
+      if not self.aura then
+        local aura = love.graphics.newParticleSystem(image, 32)
+        aura:setQuads(unpack(quads))
+        aura:setOffset(AURA_FRAME_SIZE / 2, AURA_FRAME_SIZE / 2)
+        aura:setParticleLifetime(AURA_LIFETIME)
+        aura:setEmissionArea("uniform", 2, 2)
+        aura:setSpeed(1, 3)
+        aura:setSpread(math.pi * 2)
+        aura:setSizes(0.22, 0.28)
+        self.aura = aura
+        self:set_aura_books(0)
+        aura:emit(1)
+      end
+    end
+  end
+  return self
+end
+
+function Effects:set_aura_books(books)
+  if not self.aura then return end
+  local intensity = math.min(AURA_BOOK_CAP, math.max(0, books)) / AURA_BOOK_CAP
+  self.aura:setEmissionRate(0.8 + 3.2 * intensity)
+  local alpha = 0.12 + 0.43 * intensity
+  self.aura:setColors(1, 1, 1, alpha, 1, 1, 1, alpha, 1, 1, 1, 0)
+end
+
+function Effects:burst(x, y, color)
+  if #self.images == 0 then
+    return
+  end
+  local image = self.images[math.random(#self.images)]
+  local system = love.graphics.newParticleSystem(image, 24)
+  local quads = self.image_quads[image]
+  if quads then
+    system:setQuads(unpack(quads))
+    system:setOffset(AURA_FRAME_SIZE / 2, AURA_FRAME_SIZE / 2)
+  end
+  system:setParticleLifetime(0.3, 0.8)
+  system:setSpeed(40, 140)
+  system:setSpread(math.pi * 2)
+  local scale = quads and 32 / AURA_FRAME_SIZE or 1
+  system:setSizes(0.35 * scale, 0.05 * scale)
+  system:setColors(color[1], color[2], color[3], 1, color[1], color[2], color[3], 0)
+  system:emit(24)
+  self.systems[#self.systems + 1] = {system = system, x = x, y = y, ttl = 1.0}
+end
+
+function Effects:comment(event, x, y)
+  local lines = EVENT_COMMENTS[event]
+  if not lines then
+    return
+  end
+  -- Path steps are frequent; only comment on them occasionally.
+  if event == "path_step" and math.random() > 0.08 then
+    return
+  end
+  self.texts[#self.texts + 1] = {
+    text = lines[math.random(#lines)],
+    x = x,
+    y = y,
+    ttl = 1.6,
+    duration = 1.6,
+  }
+end
+
+function Effects:update(dt, books)
+  if self.aura then
+    self:set_aura_books(books or 0)
+    self.aura:update(dt)
+  end
+  for index = #self.systems, 1, -1 do
+    local entry = self.systems[index]
+    entry.system:update(dt)
+    entry.ttl = entry.ttl - dt
+    if entry.ttl <= 0 then
+      table.remove(self.systems, index)
+    end
+  end
+  for index = #self.texts, 1, -1 do
+    local entry = self.texts[index]
+    entry.ttl = entry.ttl - dt
+    entry.y = entry.y - 24 * dt
+    if entry.ttl <= 0 then
+      table.remove(self.texts, index)
+    end
+  end
+end
+
+function Effects:draw_aura(x, y, tile_size)
+  if not self.aura then return end
+  love.graphics.push("all")
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.setBlendMode("add", "alphamultiply")
+  local scale = tile_size / 32
+  love.graphics.draw(self.aura, x, y, 0, scale, scale)
+  love.graphics.pop()
+end
+
+function Effects:draw()
+  for _, entry in ipairs(self.systems) do
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(entry.system, entry.x, entry.y)
+  end
+  for _, entry in ipairs(self.texts) do
+    local alpha = math.min(1, entry.ttl / entry.duration * 2)
+    love.graphics.setColor(0, 0, 0, alpha * 0.7)
+    love.graphics.print(entry.text, entry.x + 1, entry.y + 1)
+    love.graphics.setColor(1, 1, 1, alpha)
+    love.graphics.print(entry.text, entry.x, entry.y)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+return Effects

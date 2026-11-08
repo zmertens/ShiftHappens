@@ -2,7 +2,7 @@ function love.conf(t)
   t.identity = "scores"
   t.version = "12.0"
   t.title = "Shift Happens"
-  t.window.icon = "Flips and Ale Icon.png"
+  t.window.icon = "window_icon.bmp"
   t.vsync = 1
   t.window.width = 800
   t.window.height = 600
