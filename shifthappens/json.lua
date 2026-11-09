@@ -151,4 +151,71 @@ function json.decode(source)
   return result
 end
 
+local encode_escapes = {
+  ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f",
+  ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",
+}
+
+-- Deterministic encoder: object keys are sorted so saved files diff cleanly.
+-- Tables with only consecutive integer keys from 1 (or empty) are arrays.
+function json.encode(value)
+  local parts = {}
+  local active = {}
+
+  local function encode_value(item)
+    local kind = type(item)
+    if item == json.null or item == nil then
+      parts[#parts + 1] = "null"
+    elseif kind == "boolean" then
+      parts[#parts + 1] = tostring(item)
+    elseif kind == "number" then
+      assert(item == item and item ~= math.huge and item ~= -math.huge,
+        "Cannot encode NaN or infinity as JSON")
+      if item % 1 == 0 and math.abs(item) < 2^53 then
+        parts[#parts + 1] = ("%d"):format(item)
+      else
+        parts[#parts + 1] = ("%.14g"):format(item)
+      end
+    elseif kind == "string" then
+      assert(not item:find("[%z\1-\7\11\14-\31]"), "Cannot encode control characters as JSON")
+      parts[#parts + 1] = '"' .. item:gsub('[%c"\\]', encode_escapes) .. '"'
+    elseif kind == "table" then
+      assert(not active[item], "Cannot encode cyclic tables as JSON")
+      active[item] = true
+      local count, keys = 0, {}
+      for key in pairs(item) do
+        count = count + 1
+        keys[#keys + 1] = key
+      end
+      if count == #item then
+        parts[#parts + 1] = "["
+        for index = 1, #item do
+          if index > 1 then parts[#parts + 1] = "," end
+          encode_value(item[index])
+        end
+        parts[#parts + 1] = "]"
+      else
+        for _, key in ipairs(keys) do
+          assert(type(key) == "string", "JSON object keys must be strings")
+        end
+        table.sort(keys)
+        parts[#parts + 1] = "{"
+        for index, key in ipairs(keys) do
+          if index > 1 then parts[#parts + 1] = "," end
+          encode_value(key)
+          parts[#parts + 1] = ":"
+          encode_value(item[key])
+        end
+        parts[#parts + 1] = "}"
+      end
+      active[item] = nil
+    else
+      error("Cannot encode " .. kind .. " as JSON")
+    end
+  end
+
+  encode_value(value)
+  return table.concat(parts)
+end
+
 return json

@@ -203,85 +203,111 @@ in the margins. Background geometry has no effect on movement or scoring.
 Tune the artwork in `shifthappens\background.lua` and depth offsets in
 `shifthappens\Shaders\background.fs.glsl`.
 
-## Difficulty Settings and How Levels are Made
+## Scoring, Grading, and Persistence
 
-A game contains multiple levels (formed by interconnected mazes), each of which is scored discretely to determine difficulty. New levels are created with increasing difficulty to keep things interesting and active.
-
-A grading set of a finished game is similar to the following Lua code:
-
-```lua
-local game_scores = {97,95,89,99,89,95,96,100,98,89}
-```
-
-Each grader in the pipeline has access to a common `stats` method. The `stats` method yields a mean and mode which helps graders in determining from the data whether the player beat the level and it was a win or the level was just a loss.
-
-```lua
-function stats(scores)
-  local freq = {}
-  local len = table.length(scores)
-  local sum = 0
-  -- Set score frequency table and sum the scores
-  for i, val in ipair(scores):
-    if val is in freq:
-      freq.assign(val, freq.get(val) + 1)
-    else
-      freq.insert(val, 1)
-    end
-    sum = sum + val
-  end
-  -- Get the most frequent score
-  local most_freq = table.get(freq, 0)
-  for i, val in ipair(freq):
-    if val > most_freq:
-      most_freq = val
-    end
-  end
-  return sum / len, most_freq
-end
-```
-
-The players and referees will check the scoreboard routinely throughout the game for updates. When a level is completed, the scores are computed asynchronously by both sides. The task of calling the `stats` is distributed throughout the player side and referee side since there can be multiples of each. Once a `stats` call has been signaled, the graders that volunteered to invoke their `compile` function are also notified how many point shift ups the next game requires.
-
-The call to the `maze` function requires a rectangular string containing X's and dot characters. The W and L characters can map to the X's and dot's effectively 
-It's expected that the Fans grade last. Referees and players grade asynchronously throughout gameplay. Since a game can last for several minutes the players and ref's may call their respective `compile` functions several times each.
-
-```lua
--- Player sub-class uses their compile function
-function compile(scores, avg, most_freq):
-  -- Determine what the new Game Completion Points should be is grader-specific
-end
--- Returns JSON string
-```
-
-The player may determine from the scores that there were this many wins and losses:
-
-```json
-{
-  "wins": 8,
-  "losses": 2
-}
-```
-
-The Fans have the choice of looking at the Player's final grades or the Ref's. The Fans always pick their favorite
-player's final grades, and will only pick the Ref's if their favorite player's final grades are considered losing
-and the Ref's grades are mostly winning. Otherwise, it is believed that the Fans are still evaluating the grades.
+Scoring lives in `shifthappens\scoring.lua`. It is pure Lua (no LÖVE calls
+except the default filesystem), so it can be tested on its own. Scoring
+**records** shifts but never changes difficulty: shift up/down stays entirely
+under the player's control, and the only automatic shift is still the one
+earned by collecting every book.
 
 ### Point System
 
-| Entity | Point(+/-) |
+Points are incremental. Every event below is added to the run total as it
+happens; the active grader may multiply it (see [Graders](#graders)).
+
+| Event | Points |
 | --- | --- |
-| Book Collected | +100 |
-| Cheese Collected | +50 |
-| Fire | -10 |
-| Loss | Restart. -50 |
-| Mouse Found | +25 |
-| Shift Down | 0 |
-| Shift Up | +5 |
-| Snake Bite | -100 |
-| Win | +500 |
+| Path step (first visit to scoring-path cell *n*) | +n |
+| Book collected | +50 |
+| Cheese collected | +25 |
+| Mouse found | +10 |
+| Fire | -5 |
+| Snake bite | -10 |
+| Snake constricts | -25 |
+| Win (all books in the group) | +500 |
+| Shift up / shift down | 0 |
+| Loss | Run ends; score resets to 0 |
 
-### Grading Formula
+### Levels as a data set
 
-Levels are graded based off of (total positive shifts * (total positive shifts + 1)) / (2 * total negative shifts) + "collected book(s)" ^^ (player's remaining points)
+A run starts fresh and ends on a loss (or when the window closes). During a
+run, each completed level (all books collected) is closed into the graded data
+set as an **integer percentage of par**:
+
+- **par** = path points × grader bonus multiplier + 50 per book + 500 win
+- **percent** = round(level points × 100 / par), clamped to 0..100
+- each entry also stores the difficulty (1-6) it was earned at
+
+A manual shift regenerates the level, so its partial points stay in the run
+total but the level is *not graded* (counted as abandoned). Shifting therefore
+never hurts or inflates a grade. A finished run's data set looks like:
+
+```lua
+local game_scores = {97, 95, 89, 99, 89, 95, 96, 100, 98, 89}
+```
+
+### Statistics and grades
+
+`Scoring.stats(values)` validates an integer sequence and returns `count`,
+`sum`, `min`, `max`, `mean`, `median`, `mode`, `mode_count`, `variance`, and
+`stddev` (population). Results are deterministic: mode ties pick the smallest
+value, and fractional grader points are rounded per event (half away from zero).
+
+`Scoring.grade(values, pass_mark)` turns the data set into:
+
+- a **letter** from the mean: S ≥ 95, A ≥ 85, B ≥ 70, C ≥ 55, D ≥ 40, else F
+- **wins/losses**: each level at or above the pass mark (default 70) is a `W`,
+  otherwise an `L`, also given as an outcome string such as `"WWLW"`
+
+The sample above is an **A** (mean 94.7, median 95.5, mode 89, sd 4.0, 10 W).
+
+### String format and persistence
+
+`Scoring.format_run(run)` renders one line, shown on the game-over screen:
+
+```
+loss | 547 pts | grade A | levels 1 (W) | mean 92.0% sd 0.0 | peak difficulty 3 | shifts +1/-1
+```
+
+Runs are saved to the `scores` file named in `init.json` (`scores.json`) in
+LÖVE's save directory for the `scores` identity, as deterministic JSON
+(`{"version": 1, "runs": [...], "best": {...}}`). The newest 50 runs and the
+best score are kept. A run is written once, on loss or on quit. A corrupt or
+unknown-version file is reported and left untouched; saving is disabled for
+that session instead of overwriting it. Remove `scores` from `init.json` to
+disable persistence.
+
+### Graders
+
+Graders (`grader.lua`, switched from the pause menu) weight events:
+Classic ×1, Fan ×1.5 bonuses / ×0.75 hazards, Player ×2 bonuses / ×0.5 hazards.
+Par uses the same bonus multiplier, so grades stay comparable across graders.
+
+### Level Grade Formula
+
+The transition screen shows a per-level formula grade:
+
+(total positive shifts × (total positive shifts + 1)) / (2 × total negative
+shifts) + collected books ^ remaining points. With zero negative shifts the
+divisor is 2. Very large results display as `LEGENDARY`.
+
+### Iteration plan
+
+Implemented now: incremental points, per-level percentages, statistics,
+letter grades, W/L outcomes, string output, and JSON history.
+
+Next iterations, each small and testable on its own:
+
+1. **History view**: show `Scoring.format_history(history, 5)` in the pause
+   menu or About screen.
+2. **Difficulty-aware results**: report grades per difficulty (1-6) so players
+   see how they score where they choose to play. Advisory only; never shift
+   automatically.
+3. **Referee mask**: map a run's `W`/`L` outcome string onto the maze mask
+   source (`W` → `.`, `L` → `X`) to seed the next background or level shape.
+4. **Fans and referees**: let multiple graders score the same data set and
+   pick the reported grade (Fans prefer the Player grade unless it loses and
+   the Referee grade mostly wins).
 
 ---

@@ -57,6 +57,10 @@ function love.touchreleased(id)
   game:touchreleased(id)
 end
 
+function love.quit()
+  if game then game:quit() end
+end
+
 function love.resize()
   if game then
     love.graphics.setFont(game.font)

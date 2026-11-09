@@ -1,6 +1,13 @@
 local json = require("json")
 local Game = require("game")
 local default_new = Game.new
+-- Keep test runs out of the player's real score history.
+local score_files = {}
+Game.scores_filesystem = {
+  getInfo = function(path) return score_files[path] and {type = "file"} or nil end,
+  read = function(path) return score_files[path] end,
+  write = function(path, data) score_files[path] = data; return true end,
+}
 -- Legacy fixtures deliberately use the original single-board difficulty ladder,
 -- independent of the player's JSON world and asset/audio selections.
 Game.new = function(config)
@@ -224,6 +231,8 @@ local hazard_event_before = #game.grader:get_ledger()
 local hazard_points = game.grader:apply_ruleset("fire", -5)
 suite:assert_equal(hazard_points, -5, "Hazard penalty applied")
 suite:assert_equal(#game.grader:get_ledger(), hazard_event_before + 1, "Hazard event logged")
+suite:assert_equal(require("grader").new("fan"):apply_ruleset("snake_constricts", -25), -18.75,
+  "Non-classic graders weight hazards by their hazard penalty")
 
 print("\nTesting RuleChecker win condition...")
 game.book_collected = true
@@ -309,6 +318,45 @@ shift_game:recover_from_loss()
 suite:assert_equal(shift_game.shift_index, 1, "Loss recovery still returns to Tutorial Hell")
 suite:assert_equal(shift_game.score, 0, "Tutorial recovery still resets points")
 suite:assert_equal(shift_game.negative_shifts, 0, "Tutorial recovery still resets negative progression")
+suite:assert_true(shift_game.scoreboard:is_empty(), "Tutorial recovery starts a fresh scoreboard")
+
+print("\nTesting run scoring integration...")
+local score_path = shift_game.config.scores
+suite:assert_true(score_path ~= nil, "init.json configures a score history file")
+local saved_history = require("json").decode(score_files[score_path])
+local loss_run = saved_history.runs[#saved_history.runs]
+suite:assert_equal(loss_run.outcome, "loss", "Negative-shift loss saves the run")
+suite:assert_true(loss_run.manual_shifts > 0, "Saved run records manual shifts")
+suite:assert_equal(loss_run.levels, 0, "Manually shifted levels are not graded")
+suite:assert_true(shift_game:get_status_text():find("Game over") == nil, "Recovered game resumes play")
+local scored_game = Game.new()
+local par = scored_game:level_par()
+suite:assert_equal(par, scored_game.path_score_total + 50 + 500, "Classic par is path, book, and win points")
+local shift_before = scored_game.shift_index
+scored_game.ability_level = 1 -- shield hazards so random spawns cannot end the walk
+local path_cells = scored_game.scoring_path
+for index = 2, #path_cells do scored_game:enter_cell(path_cells[index]) end
+suite:assert_equal(#scored_game.scoreboard.levels, 1, "Collecting every book grades the level")
+local level_entry = scored_game.scoreboard.levels[1]
+suite:assert_equal(level_entry.difficulty, shift_before, "Graded level records its difficulty")
+suite:assert_true(level_entry.percent > 0 and level_entry.percent <= 100, "Graded level is a percentage of par")
+suite:assert_equal(scored_game.scoreboard.total, require("scoring").round(scored_game.score),
+  "Scoreboard total tracks game points")
+scored_game:update(1.2)
+suite:assert_equal(scored_game.shift_index, shift_before + 1, "Scoring leaves the automatic shift unchanged")
+suite:assert_true(scored_game:shift_down(), "Manual shift down still works with scoring")
+scored_game:update(1.2)
+suite:assert_equal(scored_game.shift_index, shift_before, "Manual shift keeps player-controlled difficulty")
+suite:assert_equal(#scored_game.scoreboard.levels, 1, "Manual shift does not grade a partial level")
+local runs_before = #require("json").decode(score_files[score_path]).runs
+scored_game:quit()
+local quit_history = require("json").decode(score_files[score_path])
+suite:assert_equal(#quit_history.runs, runs_before + 1, "Quitting saves an in-progress run")
+suite:assert_equal(quit_history.runs[#quit_history.runs].grade,
+  require("scoring").letter(level_entry.percent), "Saved run grade matches its graded levels")
+scored_game:quit()
+suite:assert_equal(#require("json").decode(score_files[score_path]).runs, runs_before + 1,
+  "A finished run is saved only once")
 
 print("\nTesting level grade formula...")
 shift_game.positive_shifts = 3
@@ -1052,6 +1100,7 @@ suite:assert_equal(resized_alpha, 1, "Resized background fills the new viewport"
 suite:assert_equal(background.texture:newImageData():getString(), source_pixels:getString(),
   "Parallax rendering never modifies the generated texture")
 
+require("test_scoring")(suite)
 require("test_world_loading")(suite)
 require("test_world_gameplay")(suite, default_new)
 require("test_world_render")(suite, default_new)

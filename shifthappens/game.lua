@@ -1,5 +1,6 @@
 local json = require("json")
 local Grader = require("grader")
+local Scoring = require("scoring")
 local RuleChecker = require("rule_checker")
 local Level = require("level")
 local Entities = require("entities")
@@ -11,6 +12,8 @@ local World = require("world")
 
 local Game = {}
 Game.__index = Game
+-- Score history storage; nil uses love.filesystem. Tests inject an in-memory table.
+Game.scores_filesystem = nil
 
 local DIRECTIONS = {
   up = {row = -1, column = 0},
@@ -63,6 +66,8 @@ function Game.new(config_override)
   self.score_events = {}
   self.positive_shifts = 0
   self.negative_shifts = 0
+  self.scoreboard = Scoring.Scoreboard.new()
+  self:load_score_history()
   self.books_collected = 0
   self.ability_level = 0
   self.ability_cooldown = 0
@@ -434,6 +439,7 @@ function Game:award_points(event, amount)
   assert(type(amount) == "number", "Point amount must be a number")
   local adjusted = self.grader:apply_ruleset(event, amount)
   self.score = self.score + adjusted
+  self.scoreboard:add(event, adjusted)
   self.score_events[#self.score_events + 1] = {event = event, points = adjusted, raw_points = amount}
 end
 
@@ -443,6 +449,7 @@ function Game:apply_score_event(event)
   if HAZARD_EVENTS[event] and self.ability_level >= 1 then return false end
   local adjusted_amount = self.grader:apply_ruleset(event, amount)
   self.score = self.score + adjusted_amount
+  self.scoreboard:add(event, adjusted_amount)
   self.score_events[#self.score_events + 1] = {event = event, points = adjusted_amount, raw_points = amount}
   return true
 end
@@ -459,6 +466,7 @@ function Game:shift_up()
     return false
   end
   self.positive_shifts = self.positive_shifts + 1
+  self.scoreboard:record_shift(1, true)
   self:apply_score_event("shift_up")
   self:begin_level_transition(self.shift_index + 1, "Shifting up")
   self:announce("shift_up")
@@ -472,6 +480,7 @@ function Game:shift_down()
     return false
   end
   self.negative_shifts = self.negative_shifts + 1
+  self.scoreboard:record_shift(-1, true)
   if self:check_loss() then
     return false
   end
@@ -519,6 +528,7 @@ function Game:check_loss()
     self.level_transition = nil
     self.resume_phase = nil
     self.loss_message = message or "Game Over"
+    self:finish_run("loss")
     return true
   end
   return false
@@ -529,6 +539,8 @@ end
 function Game:recover_from_loss()
   self.score = 0
   self.negative_shifts = 0
+  self.scoreboard = Scoring.Scoreboard.new()
+  self.run_finished = false
   self:start_level(1)
 end
 
@@ -574,6 +586,7 @@ function Game:advance_level()
   local target = math.min(#Level.SHIFTS, self.shift_index + 1)
   if target > self.shift_index then
     self.positive_shifts = self.positive_shifts + 1
+    self.scoreboard:record_shift(1, false)
     self:apply_score_event("shift_up")
   end
   self:begin_level_transition(target, "Book collected")
@@ -599,6 +612,51 @@ function Game:compute_level_grade()
     return "LEGENDARY"
   end
   return string.format("%.1f", grade)
+end
+
+-- Best attainable points for the current group under the active grader:
+-- every path step, every book, and the win bonus.
+function Game:level_par()
+  local path_total = 0
+  for _, board in ipairs(self.boards) do path_total = path_total + board.path_score_total end
+  return path_total * self.grader.ruleset.bonus_multiplier
+    + SCORE_EVENT_POINTS.book_collected * #self.boards + SCORE_EVENT_POINTS.win
+end
+
+-- A corrupt or unreadable history disables saving so it is never overwritten.
+function Game:load_score_history()
+  self.score_history, self.score_history_error = nil, nil
+  if not self.config.scores then return end
+  local history, err = Scoring.load(self.config.scores, Game.scores_filesystem)
+  if history then
+    self.score_history = history
+  else
+    self.score_history_error = err
+    print("Score history disabled: " .. tostring(err))
+  end
+end
+
+-- Close the current run once, record it, and persist the history.
+function Game:finish_run(outcome)
+  if self.run_finished then return self.last_run end
+  self.run_finished = true
+  self.last_run = self.scoreboard:summary(outcome, os.time())
+  if self.score_history then
+    self.last_run_is_best = Scoring.record_run(self.score_history, self.last_run)
+    local ok, err = Scoring.save(self.score_history, self.config.scores, Game.scores_filesystem)
+    if not ok then
+      self.score_history_error = err
+      print("Score history not saved: " .. tostring(err))
+    end
+  end
+  return self.last_run
+end
+
+-- Save an unfinished run when the window closes, if it scored anything.
+function Game:quit()
+  if not self.run_finished and not self.scoreboard:is_empty() then
+    self:finish_run("quit")
+  end
 end
 
 function Game:enter_cell(cell_id)
@@ -641,6 +699,7 @@ function Game:enter_cell(cell_id)
   if is_win then
     self.group_complete = true
     self:apply_score_event("win")
+    self.scoreboard:complete_level(self:level_par(), self.shift_index)
     self.level_grade = self:compute_level_grade()
     self:advance_level()
   end
@@ -1097,7 +1156,12 @@ function Game:draw()
   if self.phase == "paused" then
     self:draw_menu()
   elseif self.phase == "loss" then
-    self:draw_overlay(self.loss_message or "Game Over. Press Enter to open the menu.")
+    local message = self.loss_message or "Game Over. Press Enter to open the menu."
+    if self.last_run then
+      message = message .. "\n" .. Scoring.format_run(self.last_run)
+        .. (self.last_run_is_best and "\nNew best score!" or "")
+    end
+    self:draw_overlay(message)
   end
 
 end
@@ -1125,8 +1189,12 @@ function Game:draw_overlay(message)
   love.graphics.setColor(0, 0, 0, 0.75)
   love.graphics.rectangle("fill", 0, 0, width, height)
   love.graphics.setColor(1, 1, 1)
-  love.graphics.printf(message, width * 0.15, height * 0.42, width * 0.7, "center")
-  love.graphics.printf("Press Enter or A button to continue", width * 0.15, height * 0.50, width * 0.7, "center")
+  local text_width, y = width * 0.7, height * 0.42
+  local font = love.graphics.getFont()
+  local _, wrapped = font:getWrap(message, text_width)
+  love.graphics.printf(message, width * 0.15, y, text_width, "center")
+  love.graphics.printf("Press Enter or A button to continue", width * 0.15,
+    math.max(height * 0.50, y + (#wrapped + 1) * font:getHeight()), text_width, "center")
 end
 
 function Game:draw_menu()
