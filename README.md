@@ -4,7 +4,7 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 # Game
 
-A simple 2D roguelike game where the player shifts through challenges by collecting books and avoiding hazards and maintaining distance from snakes (also known as **snaeks**).
+A simple 2D inremental points game where the player shifts through challenges by collecting books and avoiding hazards and maintaining distance from snakes (also known as **snaeks**).
 
 During gameplay, the player moves strategically through levels from top-left to bottom-right where there is a guaranteed book spot. On the way, the player will uncover paths that reward points, and finding a cheese that can unlock special powers and trigger audio and graphical effects.
 
@@ -24,7 +24,7 @@ revisions are pinned in `CMakeLists.txt`: LÖVE identifies itself as 12.0, but
 these are development snapshots, not a 12.0 release. They may differ from
 another 12.0 executable. The first build can take a while and needs disk space.
 
-## Build and run
+## Build and Run
 
 From the repository root in PowerShell:
 
@@ -92,6 +92,50 @@ Long press = 3 seconds <br />
 | Special ability | B | B | Middle-click once | Long press (and release to activate) |
 | Pause | Ctrl / Esc | Start | N/A | Swipe upwards from bottom (3-finger) |
 
+---
+
+### Games and Incremental Difficulty
+
+Games are scored as win or loss based on the player's final point count. Points are given using a [Point System](#point-system), for example, crossing a level that's 100x100 pixels may award 100 points depending on the grader.
+Whether the player reaches the final point count after crossing a level or through other means will generate a new game.
+
+Levels are generated from the imported `maze` library function. The number of cells in a maze is a factor that determines how difficult it is for the player to move through it. Each cell contains a probability of spawning an obstacle like fire or snakes, and so with a larger population of cells there may be more of these obstacles.
+
+`init.json` has a field to configure a `maze_file`, which is read through `love.filesystem` so the same
+relative source works from a directory or a packaged `.love` archive. The file
+contains one JSON object or an ordered array of objects. Each object becomes
+one board on a **top-aligned horizontal scrolling field**, with readable
+32-pixel tiles and a camera following the player. Players freely cross levels from left to right, and top to down.
+
+Unsupported settings and values fail with an explanatory error rather than
+silently generating defaults, dropping boards, or truncating dimensions.
+
+See [Input Events table](#input-events) for player controls to manually shift the difficulty.
+
+---
+
+The wins and losses table chosen by the Fans is finally converted by a designated Referee grader into X's and dot characters like below. This format is type-strict as it is passed to the imported library `maze` function. This is called the "mask source".
+
+```
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+X..........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+X................XXXXXXXXXXXXXXXXX..XXXXXXXXXXXXXXXXXXXXXXXXXXX
+X......................XXX..........XXXXXXXXXXXXXXXXXXXXXXXXXXX
+X............................XXX....XXXXXXXXXXXXXXX..........XX
+X.........XXXXXXXXX.......XXXXXXX..........XXXX.......XXXX...XX
+X.............XXX............XXXX..........XXXX...XXXXXXXXXXXXX
+X......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX..............XXXXXXXXXXX
+X............XXXXXXXXXXXXXXXXXXXXXXXXXXXXX..................XXX
+X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX...XX............X
+X.........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX....XXX..........X
+X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
+X................XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
+X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX......X
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+```
+
+Mask conventions: *X* is an unlinked cell (has no neighbors), *.* represents a linkable and traversable cell, and the lines of text in the mask source are rectangular in area.
+
 ## Levels and the Game Enviornment
 
 Levels are formed using the included  *maze* library.
@@ -106,77 +150,6 @@ local res = maze("-r 8 -c 8 --seed=19937 --distances -o b64")
   * `-o` or `--output` is the optional setting to format maze return values (base64, Wavefront object, plain ASCII text, and/or image files).
   * `-r` or `--rows` are the number of rows in the 2D orthographic maze.
   * `-s` or `--seed` is the maze library's random number generator seed setting.
-
-### Entity sprites
-
-`init.json` selects `snake_spritesheet`, `mouse_spritesheet`, and
-`cheese_spritesheet`, and `fire_spritesheet`. Sheets are loaded once per game and reused across level
-shifts. Missing settings retain the colored entity markers; invalid configured
-images fail at load time.
-
-* Snake: 320x160, 32x32 frames; the ten frames in row 1 loop at 8 frames/second.
-* Mouse: 96x128, 32x32 frames; three frames per directional row loop at
-  8 frames/second. Rows are down, left, right, up; movement selects the row.
-* Cheese: 128x128, 16x16 tiles; fixed tile at row 7, column 2 (1-based).
-* Fire: 512x512, three rows and three columns; nine frames animate in row
-  order at 12 frames/second in a looping particle system. Atlas regions use
-  one third of the sheet per axis (512 is not evenly divisible by three).
-
-Sprites are centered and scaled to fit cells, using nearest-neighbor filtering.
-Animations freeze while paused. Snakes leave no green trail and cause damage
-only on their currently occupied tile, including when moving onto the player.
-Fire trails retain
-their persistent orange markers and existing contact damage, with flames at
-55% size and 45% opacity. Flames do not expire while their trail remains
-hazardous. One shared particle system renders visible active/trailing fire
-cells, avoiding a particle system per trail cell.
-
-### Player aura
-
-The green 960x1152 sheet in `particle_textures` supplies thirty 192x192 frames
-(five columns, six rows). Aura particles animate left-to-right, top-to-bottom
-at 24 frames/second. A faint aura surrounds the player even at zero books;
-brightness and emission rate increase with lifetime books collected, reaching
-their visual cap at ten books. This is cosmetic, not a shield or gameplay power.
-
-The aura follows movement, camera scrolling, and jumping, renders behind the
-player, and freezes while paused. Its cached particle system persists across
-level changes. Existing bursts use individual sheet frames, while legacy
-single-image particle textures remain supported. Fire uses its separate
-`fire_spritesheet`, not the green aura texture.
-
-### Background
-
-A decorative maze background is generated once per game and cached as a
-512x512 texture. It stays unchanged through level shifts, and loss recovery,
-including window resizing. Two faint depth layers follow player movement with
-smoothed parallax; it settles when standing still and freezes while paused. The foreground
-board is slightly translucent so the pattern remains visible beneath it and
-in the margins. Background geometry has no effect on movement or scoring.
-Tune the artwork in `shifthappens\background.lua` and depth offsets in
-`shifthappens\Shaders\background.fs.glsl`.
-
-### Generating a new level
-
-The number of cells in a level is a factor that determines how difficult it is for the player.
-Each cell contains a probability of spawning an obstacle like fire or snakes, and so with a larger population of cells there may be more of these obstacles.
-
-`init.json` selects `maze_file`, read through `love.filesystem` so the same
-relative source works from a directory or a packaged `.love` archive. The file
-contains one JSON object or an ordered array of objects. Each object becomes
-one board on a **top-aligned horizontal scrolling field**, with readable
-32-pixel tiles and a camera following the player. Players freely cross touching
-boundaries; empty space below shorter boards blocks movement. Clicking/dragging
-steers toward a cell in the visible field (not a pathfinder around gaps).
-
-Supported settings:
-
-* `rows`, `columns`: required integers from **2 to 100**.
-* `seed`: required integer from 0 to 2147483647.
-* `algo`: required `dfs`, `prims`, `sidewinder`, or `binary_tree`.
-* `levels`: omitted or **1**. Use multiple JSON objects for multiple boards.
-* `distances`: omitted or **true**; all cells always receive distances.
-* `output`: omitted or **`b64`**.
 
 Unsupported settings and values fail with an explanatory error rather than
 silently generating defaults, dropping boards, or truncating dimensions.
@@ -219,39 +192,95 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
 Mask conventions: *X* is an unlinked cell (has no neighbors), *.* represents a linkable and traversable cell, and the lines of text in the mask source are rectangular in area.
 
-## Game Logic and Scoring
+### Background
 
-The player maintains a scoring system of points. Points are awarded and taken
-away during progression, such as sharing a tile with a snake or walking through
-fire's orange trail. Tiles previously occupied by snakes are safe; snakes leave
-no damaging or visual trail.
+A decorative maze background is generated once per game and cached as a
+512x512 texture. It stays unchanged through level shifts, and loss recovery,
+including window resizing. Two faint depth layers follow player movement with
+smoothed parallax; it settles when standing still and freezes while paused. The foreground
+board is slightly translucent so the pattern remains visible beneath it and
+in the margins. Background geometry has no effect on movement or scoring.
+Tune the artwork in `shifthappens\background.lua` and depth offsets in
+`shifthappens\Shaders\background.fs.glsl`.
 
-Graders will place "corrections" into the mask source before finally converting it into 'X' and '.' values. These indicators can be read by other graders and changed. The idea being each grader tries
-to predict a final score.
-Example, a `FanGrader` may mark a 'S' to denote where a snake spawn starts, and a '$' to denote the end of that respective path.
+## Difficulty Settings and How Levels are Made
+
+A game contains multiple levels (formed by interconnected mazes), each of which is scored discretely to determine difficulty. New levels are created with increasing difficulty to keep things interesting and active.
+
+A grading set of a finished game is similar to the following Lua code:
+
+```lua
+local game_scores = {97,95,89,99,89,95,96,100,98,89}
+```
+
+Each grader in the pipeline has access to a common `stats` method. The `stats` method yields a mean and mode which helps graders in determining from the data whether the player beat the level and it was a win or the level was just a loss.
+
+```lua
+function stats(scores)
+  local freq = {}
+  local len = table.length(scores)
+  local sum = 0
+  -- Set score frequency table and sum the scores
+  for i, val in ipair(scores):
+    if val is in freq:
+      freq.assign(val, freq.get(val) + 1)
+    else
+      freq.insert(val, 1)
+    end
+    sum = sum + val
+  end
+  -- Get the most frequent score
+  local most_freq = table.get(freq, 0)
+  for i, val in ipair(freq):
+    if val > most_freq:
+      most_freq = val
+    end
+  end
+  return sum / len, most_freq
+end
+```
+
+The players and referees will check the scoreboard routinely throughout the game for updates. When a level is completed, the scores are computed asynchronously by both sides. The task of calling the `stats` is distributed throughout the player side and referee side since there can be multiples of each. Once a `stats` call has been signaled, the graders that volunteered to invoke their `compile` function are also notified how many point shift ups the next game requires.
+
+The call to the `maze` function requires a rectangular string containing X's and dot characters. The W and L characters can map to the X's and dot's effectively 
+It's expected that the Fans grade last. Referees and players grade asynchronously throughout gameplay. Since a game can last for several minutes the players and ref's may call their respective `compile` functions several times each.
+
+```lua
+-- Player sub-class uses their compile function
+function compile(scores, avg, most_freq):
+  -- Determine what the new Game Completion Points should be is grader-specific
+end
+-- Returns JSON string
+```
+
+The player may determine from the scores that there were this many wins and losses:
+
+```json
+{
+  "wins": 8,
+  "losses": 2
+}
+```
+
+The Fans have the choice of looking at the Player's final grades or the Ref's. The Fans always pick their favorite
+player's final grades, and will only pick the Ref's if their favorite player's final grades are considered losing
+and the Ref's grades are mostly winning. Otherwise, it is believed that the Fans are still evaluating the grades.
 
 ### Point System
 
 | Entity | Point(+/-) |
 | --- | --- |
-| Book Collected | +50 |
-| Cheese Collected | +25 |
-| Fire | -5 |
-| Loss | Shift down, zero pts |
-| Mouse Found | +10 |
-| Shift Up | 0 (free) |
-| Snake Constricts (current-tile contact) | -25 |
+| Book Collected | +100 |
+| Cheese Collected | +50 |
+| Fire | -10 |
+| Loss | Restart. -50 |
+| Mouse Found | +25 |
+| Shift Down | 0 |
+| Shift Up | +5 |
+| Snake Bite | -100 |
 | Win | +500 |
 
-Shifting up is free, with no minimum score required. It regenerates all boards
-at the next of the six difficulties described above, capped at difficulty six.
-The +500 win bonus is awarded once when the final book in the group is
-collected; automatic upward progression is also free.
-Shifting down still counts as negative progression, with no direct point penalty.
-Too many negative shifts cause a loss; recovery returns the player to Tutorial
-Hell with zero points and resets the negative-shift count.
-
-### Grading and Point Balances
+### Grading Formula
 
 Levels are graded based off of (total positive shifts * (total positive shifts + 1)) / (2 * total negative shifts) + "collected book(s)" ^^ (player's remaining points)
 
