@@ -110,11 +110,13 @@ function Grader:record_event(event_type, raw_points, multiplier)
   return adjusted_points
 end
 
+local HAZARD_EVENTS = {fire = true, snake_bite = true, snake_constricts = true}
+
 function Grader:apply_ruleset(event_type, raw_points)
   local multiplier = 1
   if event_type == "path_step" then
     multiplier = self.ruleset.bonus_multiplier
-  elseif event_type:match("^(fire|snake_bite|snake_constricts)$") then
+  elseif HAZARD_EVENTS[event_type] then
     multiplier = self.ruleset.hazard_penalty
   end
   return self:record_event(event_type, raw_points, multiplier)
