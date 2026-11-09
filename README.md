@@ -89,8 +89,14 @@ Long press = 3 seconds <br />
 | Select | Enter | A | N/A | Short press |
 | Shift Difficulty | Shift L/R | X/Y | Scroll wheel | Swipe (3-finger) |
 | Jump (visual hop) | Space | A | Right-click once | Double-tap |
-| Special ability | B | B | Middle-click once | Long press (and release to activate) |
+| Book ability (random from collected books) | B | B | Middle-click once | Long press (and release to activate) |
 | Pause | Ctrl / Esc | Start | N/A | Swipe upwards from bottom (3-finger) |
+
+### Book Abilities and Juice
+
+`init.json` maps tome atlas indices (row-major, 0-based) to abilities in `book_abilities` (`shield`, `speed`, `surge`). Each board's goal book is a random mapped tome; collecting it adds its ability to your inventory. Pressing the ability input draws one collected book at random and grants its power for 15 seconds (60-second cooldown): **shield** blocks hazards, **speed** is +50% movement, **surge** doubles positive points. Returning to Tutorial Hell clears the inventory.
+
+Score changes show floating numbers (larger for bigger gains), a combo multiplier with rising pitch, screen shake on big hits and hazards, and a flash on book pickups and activations.
 
 ---
 
@@ -158,7 +164,7 @@ silently generating defaults, dropping boards, or truncating dimensions.
 
 See [Input Events table](#input-events) for player controls to change difficulty settings in game.
 
-Collect **all boards' books** to trigger one automatic shift up in difficulty and start a new game. Book and path progress reset on regeneration, while score, lifetime books, powers, and the decorative background persist.
+Collect **all boards' books** to trigger one automatic shift up in difficulty and start a new game. Book and path progress reset on regeneration, while score, lifetime books, book abilities, and the decorative background persist.
 
 The six difficulties keep JSON dimensions unchanged. Starting at **Steady (3)**,
 they scale fire/snake spawn counts by `difficulty / 3`, requesting at least one of

@@ -3,6 +3,7 @@
         "games,puzzles,mazes,lua,love2d\n"],
     "audio_volume": 0,
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
+    "book_abilities": {"0": "shield", "9": "speed", "18": "surge", "27": "shield", "36": "speed", "45": "surge"},
     "cheese_spritesheet": "Sprites/materials1.png",
     "commentary": ["that's a nope rope,", "snaek!", "shift happens", "keep going!", "found a good book", "give a mouse a cookie...", "nice, cheese"],
     "fire_spritesheet": "Sprites/explosion_atlas_512x512.png",
