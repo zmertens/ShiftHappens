@@ -655,8 +655,9 @@ for _, show_walls in ipairs({false, true}) do
     return original_rectangle(mode, x, y, width, height, ...)
   end
   physics_game:draw()
-  suite:assert_equal(rectangles, physics_game.rows * physics_game.columns + 2,
-    "Rendering covers all board cells, the visited overlay, and the hazard trail")
+  suite:assert_equal(physics_game.tile_batch:getCount(), physics_game.rows * physics_game.columns + 1,
+    "Tile batch covers all board cells and the visited overlay")
+  suite:assert_equal(rectangles, 1, "Only the hazard trail uses an immediate tile rectangle")
   suite:assert_equal(correctly_sized, rectangles,
     show_walls and "Wall option restores one-pixel seams on all tile layers"
       or "Disabled walls leave no gaps in board, visited tiles, or hazard trails")

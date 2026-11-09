@@ -124,6 +124,12 @@ function Game.new(config_override)
   self.player_quad = love.graphics.newQuad(0, 0, frame_width, frame_height, player_width, player_height)
   self.book_quad = love.graphics.newQuad(0, 0, BOOK_SIZE, BOOK_SIZE, self.book_image:getDimensions())
   self.book_defs = load_book_abilities(self.config, self.book_image)
+  local tile_pixel = love.image.newImageData(1, 1)
+  tile_pixel:setPixel(0, 0, 1, 1, 1, 1)
+  self.tile_image = love.graphics.newImage(tile_pixel)
+  self.tile_image:setFilter("nearest", "nearest")
+  self.tile_batch = love.graphics.newSpriteBatch(self.tile_image, 1024, "stream")
+  self.book_batch = love.graphics.newSpriteBatch(self.book_image, 16, "stream")
   self.particle_images = {}
   for _, path in ipairs(self.config.particle_textures) do
     self.particle_images[#self.particle_images + 1] = load_image(path)
@@ -1125,6 +1131,47 @@ function Game:visible_cells(layout)
   return visible
 end
 
+function Game:draw_tiles(layout)
+  local batch = self.tile_batch
+  batch:clear()
+  local gap = layout.tile_gap
+  for id, cell in pairs(layout.visible_cells) do
+    local x = layout.x + (cell.column - 1) * layout.tile_width
+    local y = layout.y + (cell.row - 1) * layout.tile_height
+    local color = self.colors[id + 1]
+    local target = self.target_colors[id + 1]
+    local t = self.color_transition
+    batch:setColor(color[1] + (target[1] - color[1]) * t,
+      color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
+    batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
+
+    if self.boards[cell.board_id].visited_path_cells[id] then
+      batch:setColor(1, 1, 0, 0.3)
+      batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(batch)
+end
+
+function Game:draw_books(layout)
+  local batch = self.book_batch
+  batch:clear()
+  local time = love.timer.getTime()
+  for _, board in ipairs(self.boards) do
+    if not board.book_collected and layout.visible_cells[board.goal_cell] then
+      local goal = self.cells[board.goal_cell]
+      local goal_x = layout.x + (goal.column - 1) * layout.tile_width
+      local goal_y = layout.y + (goal.row - 1) * layout.tile_height
+      local bob = math.sin(time * 3 + board.id) * layout.tile_height * 0.05
+      batch:add((board.book_def or self.book_defs[1]).quad, goal_x, goal_y + bob,
+        0, layout.tile_width / BOOK_SIZE, layout.tile_height / BOOK_SIZE)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(batch)
+end
+
 function Game:draw()
   self:update_camera()
   local layout = self:get_layout()
@@ -1133,36 +1180,8 @@ function Game:draw()
   local render_fn = function()
     love.graphics.push()
     love.graphics.translate(self.effects:shake_offset())
-    -- Draw the board cells.
-    local gap = layout.tile_gap
-    for id, cell in pairs(layout.visible_cells) do
-      local x = layout.x + (cell.column - 1) * layout.tile_width
-      local y = layout.y + (cell.row - 1) * layout.tile_height
-      local color = self.colors[id + 1]
-      local target = self.target_colors[id + 1]
-      local t = self.color_transition
-      love.graphics.setColor(color[1] + (target[1] - color[1]) * t,
-        color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
-      love.graphics.rectangle("fill", x, y, layout.tile_width - gap, layout.tile_height - gap)
-
-      if self.boards[cell.board_id].visited_path_cells[id] then
-        love.graphics.setColor(1, 1, 0, 0.3)
-        love.graphics.rectangle("fill", x, y, layout.tile_width - gap, layout.tile_height - gap)
-      end
-    end
-
-    -- Draw goal book.
-    for _, board in ipairs(self.boards) do
-      local goal = self.cells[board.goal_cell]
-      local goal_x = layout.x + (goal.column - 1) * layout.tile_width
-      local goal_y = layout.y + (goal.row - 1) * layout.tile_height
-      love.graphics.setColor(1, 1, 1)
-      if not board.book_collected and layout.visible_cells[board.goal_cell] then
-        local bob = math.sin(love.timer.getTime() * 3 + board.id) * layout.tile_height * 0.05
-        love.graphics.draw(self.book_image, (board.book_def or self.book_defs[1]).quad, goal_x, goal_y + bob,
-          0, layout.tile_width / BOOK_SIZE, layout.tile_height / BOOK_SIZE)
-      end
-    end
+    self:draw_tiles(layout)
+    self:draw_books(layout)
 
     -- Draw entities.
     self.entities:draw(layout)

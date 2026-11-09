@@ -113,6 +113,12 @@ contains one JSON object or an ordered array of objects. Each object becomes
 one board on a **top-aligned horizontal scrolling field**, with readable
 32-pixel tiles and a camera following the player. Players freely cross levels from left to right, and top to down.
 
+Visible board tiles and visited-path highlights use one reusable streaming
+LÖVE `SpriteBatch`; visible goal books use another. Batches grow as needed for
+larger windows and retain viewport culling, tile-wall gaps, and transition effects.
+Entities, fire particles, and player effects keep their existing rendering path.
+No geometry shader or additional graphics API support is required.
+
 Unsupported settings and values fail with an explanatory error rather than
 silently generating defaults, dropping boards, or truncating dimensions.
 

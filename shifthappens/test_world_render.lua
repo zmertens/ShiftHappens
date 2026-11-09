@@ -64,9 +64,17 @@ return function(suite, new_game)
     local _, _, _, alpha = pixels:getPixel(math.floor(width / 2), math.floor(height / 3))
     suite:assert_true(alpha > 0.99, "Real GPU drawing fills board viewport " .. index)
     suite:assert_true(rectangles < 1500, "GPU drawing culls offscreen board cells " .. index)
+    local expected_sprites = 0
+    for id, cell in pairs(visible) do
+      expected_sprites = expected_sprites + 1
+      if game.boards[cell.board_id].visited_path_cells[id] then expected_sprites = expected_sprites + 1 end
+    end
+    suite:assert_equal(game.tile_batch:getCount(), expected_sprites, "GPU tile batch culls offscreen board cells " .. index)
     suite:assert_true(visible[game.player_cell] ~= nil, "Player remains visible on board " .. index)
     print(("World board %d GPU draw: %.2fms, %d tile rectangles"):format(index, elapsed * 1000, rectangles))
   end
+  require("test_sprite_batch")(suite, game)
+  local tile_batch, book_batch = game.tile_batch, game.book_batch
   game:begin_level_transition(4, "Shifting up")
   game:update(0.6)
   love.graphics.push("all")
@@ -91,5 +99,6 @@ return function(suite, new_game)
   game:update_camera()
   suite:assert_true(game.background.texture == texture, "World shifts and resize preserve the cached background")
   suite:assert_true(level ~= game.level, "Large-world shift replaces the entire configured group")
+  suite:assert_true(game.tile_batch == tile_batch and game.book_batch == book_batch, "World shifts preserve reusable sprite batches")
   game.music:stop()
 end
