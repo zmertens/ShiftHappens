@@ -89,7 +89,7 @@ suite:assert_equal(game.rows, 10, "Game has 10 rows")
 suite:assert_equal(game.columns, 10, "Game has 10 columns")
 suite:assert_equal(game.player_cell, 0, "Player starts at cell 0")
 suite:assert_equal(game.goal_cell, 99, "Goal is at cell 99")
-suite:assert_equal(game.ability_level, 0, "New game starts without active powers")
+suite:assert_equal(next(game.active_powers), nil, "New game starts without active powers")
 suite:assert_equal(game.ability_cooldown, 0, "New game starts without ability cooldown")
 suite:assert_true(game.grader ~= nil, "Grader initialized")
 suite:assert_true(game.rule_checker ~= nil, "RuleChecker initialized")
@@ -333,7 +333,7 @@ local scored_game = Game.new()
 local par = scored_game:level_par()
 suite:assert_equal(par, scored_game.path_score_total + 50 + 500, "Classic par is path, book, and win points")
 local shift_before = scored_game.shift_index
-scored_game.ability_level = 1 -- shield hazards so random spawns cannot end the walk
+scored_game.active_powers = {shield = 1e9} -- shield hazards so random spawns cannot end the walk
 local path_cells = scored_game.scoring_path
 for index = 2, #path_cells do scored_game:enter_cell(path_cells[index]) end
 suite:assert_equal(#scored_game.scoreboard.levels, 1, "Collecting every book grades the level")
@@ -655,8 +655,9 @@ for _, show_walls in ipairs({false, true}) do
     return original_rectangle(mode, x, y, width, height, ...)
   end
   physics_game:draw()
-  suite:assert_equal(rectangles, physics_game.rows * physics_game.columns + 2,
-    "Rendering covers all board cells, the visited overlay, and the hazard trail")
+  suite:assert_equal(physics_game.tile_batch:getCount(), physics_game.rows * physics_game.columns + 1,
+    "Tile batch covers all board cells and the visited overlay")
+  suite:assert_equal(rectangles, 1, "Only the hazard trail uses an immediate tile rectangle")
   suite:assert_equal(correctly_sized, rectangles,
     show_walls and "Wall option restores one-pixel seams on all tile layers"
       or "Disabled walls leave no gaps in board, visited tiles, or hazard trails")
@@ -702,13 +703,13 @@ local before_hazard = physics_game.score
 physics_game:apply_score_event("fire")
 suite:assert_equal(physics_game.score, before_hazard - 5, "Visual jump does not protect from hazards")
 
-physics_game.books_collected = 0
+physics_game.book_inventory = {}
 suite:assert_true(not physics_game:activate_ability(), "No books means no special ability")
-physics_game.books_collected = 1
+physics_game.book_inventory = {"shield"}
 physics_game:gamepadpressed("b")
-suite:assert_equal(physics_game.ability_level, 1, "Gamepad B activates the one-book shield")
+suite:assert_true(physics_game.active_powers.shield ~= nil, "Gamepad B activates the shield book")
 suite:assert_equal(physics_game.ability_cooldown, 60, "Ability activation starts a 60-second cooldown")
-suite:assert_equal(physics_game.books_collected, 1, "Ability does not spend books")
+suite:assert_equal(#physics_game.book_inventory, 1, "Ability does not spend books")
 before_hazard = physics_game.score
 local before_ledger = #physics_game.score_events
 for _, hazard in ipairs({"fire", "snake_bite", "snake_constricts"}) do
@@ -722,13 +723,14 @@ physics_game:enter_cell(1)
 suite:assert_true(physics_game.score >= before_hazard, "Shield also protects cell-entry collisions")
 physics_game:apply_score_event("cheese_collected")
 suite:assert_true(physics_game.score > before_hazard, "Shield does not block collection rewards")
-physics_game.books_collected = 2
-suite:assert_true(not physics_game:activate_ability(), "Cooldown blocks immediate power upgrade")
+suite:assert_true(#physics_game.effects.texts > 0, "Score gains spawn floating numbers")
+suite:assert_true(physics_game.combo >= 1, "Score gains build a combo")
+suite:assert_true(not physics_game:activate_ability(), "Cooldown blocks a second activation")
 physics_game:open_menu()
 physics_game:update(60)
 suite:assert_equal(physics_game.ability_cooldown, 60, "Ability cooldown freezes during pause")
 physics_game:start_level(4)
-suite:assert_equal(physics_game.ability_level, 1, "Shield survives ordinary level changes")
+suite:assert_true(physics_game.active_powers.shield ~= nil, "Shield survives ordinary level changes")
 suite:assert_equal(physics_game.ability_cooldown, 60, "Level changes do not bypass cooldown")
 physics_game.entities = Entities.new(physics_game.cells, physics_game.rows, physics_game.columns)
 local original_entity_update = physics_game.entities.update
@@ -737,29 +739,42 @@ before_hazard = physics_game.score
 physics_game:update(0)
 suite:assert_equal(physics_game.score, before_hazard, "Shield protects hazards moving onto the player")
 physics_game.entities.update = original_entity_update
-physics_game:update(59.99)
-suite:assert_true(not physics_game:activate_ability(), "Upgrade remains blocked before 60 seconds")
-physics_game:update(0.02)
+physics_game:update(14)
+suite:assert_true(physics_game.active_powers.shield == nil, "Powers expire after their duration")
+suite:assert_true(physics_game.ability_cooldown > 0, "Cooldown outlasts the power")
+physics_game:update(46)
+physics_game.book_inventory = {"surge"}
 physics_game:keypressed("b")
-suite:assert_equal(physics_game.ability_level, 2, "Keyboard B upgrades to shield and speed at two books")
-suite:assert_equal(physics_game.books_collected, 2, "Upgrade does not spend books")
+suite:assert_true(physics_game.active_powers.surge ~= nil, "Keyboard B activates the surge book")
+before_hazard = physics_game.score
+physics_game:apply_score_event("cheese_collected")
+suite:assert_equal(physics_game.score, before_hazard + 50, "Surge doubles positive points")
 suite:assert_equal(physics_game.player_cell, 0, "Ability never teleports")
-physics_game:update(61)
-suite:assert_equal(physics_game.ability_level, 2, "Powers remain active after cooldown expires")
-suite:assert_true(not physics_game:activate_ability(), "Already active powers do not reactivate")
-suite:assert_equal(physics_game.ability_cooldown, 0, "Redundant activation does not restart cooldown")
 physics_game:recover_from_loss()
-suite:assert_equal(physics_game.ability_level, 0, "Tutorial recovery removes powers")
+suite:assert_equal(next(physics_game.active_powers), nil, "Tutorial recovery removes powers")
+suite:assert_equal(#physics_game.book_inventory, 0, "Tutorial recovery clears collected books")
 suite:assert_equal(physics_game.ability_cooldown, 0, "Tutorial recovery clears cooldown")
 physics_game:start_level(3)
-physics_game.books_collected = 3
+physics_game.book_inventory = {"speed", "speed", "speed"}
 physics_game:mousepressed(0, 0, 3)
-suite:assert_equal(physics_game.ability_level, 2, "Middle click grants both powers at three or more books")
+suite:assert_true(physics_game.active_powers.speed ~= nil, "Middle click activates a random book ability")
 physics_game:start_level(2)
-suite:assert_equal(physics_game.ability_level, 2, "Powers survive shifting to a non-tutorial level")
+suite:assert_true(physics_game.active_powers.speed ~= nil, "Powers survive shifting to a non-tutorial level")
 physics_game:shift_down()
 physics_game:update(1.2)
-suite:assert_equal(physics_game.ability_level, 0, "Manual return to Tutorial Hell also removes powers")
+suite:assert_equal(next(physics_game.active_powers), nil, "Manual return to Tutorial Hell also removes powers")
+
+local picked = {}
+for _ = 1, 200 do
+  physics_game.ability_cooldown = 0
+  physics_game.active_powers = {}
+  physics_game.book_inventory = {"shield", "speed", "surge"}
+  physics_game:activate_ability()
+  picked[next(physics_game.active_powers)] = true
+end
+suite:assert_true(picked.shield and picked.speed and picked.surge, "Activation randomly picks among collected books")
+suite:assert_true(#physics_game.book_defs > 0 and physics_game.boards[1].book_def.ability ~= nil,
+  "Books load from init.json with abilities")
 
 physics_game.entities = Entities.new(physics_game.cells, physics_game.rows, physics_game.columns)
 for id, cell in pairs(physics_game.cells) do
@@ -771,13 +786,14 @@ for id, cell in pairs(physics_game.cells) do
 end
 reset_player()
 physics_game.books_collected = 0
-physics_game.ability_level = 0
+physics_game.active_powers = {}
 held_keys.right = true
 run_frames(30)
 local normal_distance = physics_game.physics.bodies.player.column - 1
 reset_player()
-physics_game.books_collected = 2
-suite:assert_true(physics_game:activate_ability(), "Two books can activate both powers directly")
+physics_game.book_inventory = {"speed"}
+physics_game.ability_cooldown = 0
+suite:assert_true(physics_game:activate_ability(), "Speed book can be activated")
 held_keys.right = true
 run_frames(30)
 suite:assert_true(math.abs((physics_game.physics.bodies.player.column - 1) / normal_distance - 1.5) < 1e-6,
@@ -794,16 +810,16 @@ suite:assert_equal(physics_game.player_cell, 0, "Speed boost still respects the 
 physics_game.cells[0].links.right = 1
 
 reset_player()
-physics_game.ability_level = 0
+physics_game.active_powers = {}
 physics_game.ability_cooldown = 0
-physics_game.books_collected = 1
+physics_game.book_inventory = {"shield"}
 local original_time = love.timer.getTime
 local now = 100
 love.timer.getTime = function() return now end
 physics_game:touchpressed("long", 10, 10)
 now = 103
 physics_game:touchreleased("long")
-suite:assert_equal(physics_game.ability_level, 1, "Three-second touch long press activates powers")
+suite:assert_true(physics_game.active_powers.shield ~= nil, "Three-second touch long press activates powers")
 suite:assert_equal(physics_game.phase, "playing", "Touch long press no longer pauses")
 physics_game:touchpressed("tap1", 10, 10)
 physics_game:touchreleased("tap1")
@@ -828,7 +844,7 @@ held_keys, joysticks = {}, {}
 local transition_game = Game.new()
 transition_game.entities = Entities.new(transition_game.cells, transition_game.rows, transition_game.columns)
 transition_game.score = 100
-transition_game.ability_level = 1
+transition_game.active_powers = {shield = 5}
 transition_game.ability_cooldown = 30
 local old_cells = transition_game.cells
 local old_goal = transition_game.goal_cell
@@ -880,7 +896,7 @@ suite:assert_true(transition_game.cells ~= old_cells, "Midpoint generates a fres
 suite:assert_equal(transition_game.phase, "transitioning", "New board remains protected during the reveal")
 suite:assert_equal(transition_game.player_cell, 0, "New player starts at the entrance")
 suite:assert_true(not transition_game.book_collected, "Per-level book flag resets at the board swap")
-suite:assert_equal(transition_game.ability_level, 1, "Book powers survive the automatic upgrade")
+suite:assert_true(transition_game.active_powers.shield ~= nil, "Book powers survive the automatic upgrade")
 suite:assert_equal(transition_game.ability_cooldown, 30, "Automatic upgrade preserves cooldown")
 transition_game:gamepadpressed("start")
 transition_game:update(5)

@@ -39,8 +39,33 @@ local SCORE_EVENT_POINTS = {
 local HAZARD_EVENTS = {fire = true, snake_bite = true, snake_constricts = true}
 local JUMP_DURATION = 0.5
 local ABILITY_COOLDOWN = 60
+local POWER_DURATION = 15
+local COMBO_WINDOW = 3
+local ABILITY_NAMES = {shield = "Shield", speed = "Speed", surge = "Surge (2x points)"}
+local BOOK_SIZE = 16
 local BOOST_MULTIPLIER = 1.5
 local LEVEL_TRANSITION_DURATION = 1.2
+
+-- Map init.json atlas indices (row-major, 0-based) to abilities, sorted for stable picks.
+local function load_book_abilities(config, image)
+  local columns = math.floor(image:getWidth() / BOOK_SIZE)
+  local rows = math.floor(image:getHeight() / BOOK_SIZE)
+  local books = {}
+  for key, ability in pairs(config.book_abilities or {}) do
+    local index = tonumber(key)
+    assert(index and index >= 0 and index < columns * rows and index == math.floor(index),
+      "book_abilities has an invalid atlas index: " .. tostring(key))
+    assert(ABILITY_NAMES[ability], "book_abilities has an unknown ability: " .. tostring(ability))
+    books[#books + 1] = {index = index, ability = ability,
+      quad = love.graphics.newQuad((index % columns) * BOOK_SIZE, math.floor(index / columns) * BOOK_SIZE,
+        BOOK_SIZE, BOOK_SIZE, image:getDimensions())}
+  end
+  table.sort(books, function(a, b) return a.index < b.index end)
+  if #books == 0 then
+    books[1] = {index = 0, ability = "shield", quad = love.graphics.newQuad(0, 0, BOOK_SIZE, BOOK_SIZE, image:getDimensions())}
+  end
+  return books
+end
 
 local function read_config()
   local contents, err = love.filesystem.read("init.json")
@@ -69,8 +94,10 @@ function Game.new(config_override)
   self.scoreboard = Scoring.Scoreboard.new()
   self:load_score_history()
   self.books_collected = 0
-  self.ability_level = 0
+  self.book_inventory = {}
+  self.active_powers = {}
   self.ability_cooldown = 0
+  self.combo, self.combo_timer = 0, 0
   self.shift_index = 3 -- Steady difficulty
   self.phase = "playing"
   self.movement_path = nil
@@ -95,7 +122,14 @@ function Game.new(config_override)
   local frame_height = player_height / 4
 
   self.player_quad = love.graphics.newQuad(0, 0, frame_width, frame_height, player_width, player_height)
-  self.book_quad = love.graphics.newQuad(0, 0, 16, 16, self.book_image:getDimensions())
+  self.book_quad = love.graphics.newQuad(0, 0, BOOK_SIZE, BOOK_SIZE, self.book_image:getDimensions())
+  self.book_defs = load_book_abilities(self.config, self.book_image)
+  local tile_pixel = love.image.newImageData(1, 1)
+  tile_pixel:setPixel(0, 0, 1, 1, 1, 1)
+  self.tile_image = love.graphics.newImage(tile_pixel)
+  self.tile_image:setFilter("nearest", "nearest")
+  self.tile_batch = love.graphics.newSpriteBatch(self.tile_image, 1024, "stream")
+  self.book_batch = love.graphics.newSpriteBatch(self.book_image, 16, "stream")
   self.particle_images = {}
   for _, path in ipairs(self.config.particle_textures) do
     self.particle_images[#self.particle_images + 1] = load_image(path)
@@ -135,7 +169,8 @@ end
 function Game:start_level(shift_index)
   self.shift_index = Level.clamp_shift(shift_index)
   if self.shift_index == 1 then
-    self.ability_level = 0
+    self.book_inventory = {}
+    self.active_powers = {}
     self.ability_cooldown = 0
   end
   self.jump_elapsed = nil
@@ -193,6 +228,7 @@ function Game:start_level(shift_index)
   local corrections = {}
   for _, board in ipairs(self.boards) do
     board.book_collected, board.path_score = false, 0
+    board.book_def = self.book_defs[math.random(#self.book_defs)]
     board.scoring_path = board.scoring_path or self.scoring_path
     board.path_score_total = (#board.scoring_path - 1) * #board.scoring_path / 2
     board.visited_path_cells, board.path_step_by_cell = {}, {}
@@ -281,6 +317,16 @@ function Game:update(dt)
 
   if self.phase == "playing" then
     self.ability_cooldown = math.max(0, self.ability_cooldown - dt)
+    for name, remaining in pairs(self.active_powers) do
+      if remaining - dt <= 0 then
+        self.active_powers[name] = nil
+        self:announce_text(ABILITY_NAMES[name] .. " faded")
+      else
+        self.active_powers[name] = remaining - dt
+      end
+    end
+    self.combo_timer = math.max(0, self.combo_timer - dt)
+    if self.combo_timer == 0 then self.combo = 0 end
     if self.jump_elapsed then
       self.jump_elapsed = self.jump_elapsed + dt
       if self.jump_elapsed >= JUMP_DURATION then self.jump_elapsed = nil end
@@ -396,7 +442,7 @@ function Game:update_player_physics(dt)
     local step = math.min(remaining, 1 / 120)
     local x, y = input_x, input_y
     local body = self.physics.bodies.player
-    body.speed_multiplier = self.ability_level >= 2 and BOOST_MULTIPLIER or 1
+    body.speed_multiplier = self.active_powers.speed and BOOST_MULTIPLIER or 1
     if self.movement_path then
       local waypoint = self.cells[self.movement_path[1]]
       local dx, dy = waypoint.column - body.column, waypoint.row - body.row
@@ -438,19 +484,23 @@ end
 function Game:award_points(event, amount)
   assert(type(amount) == "number", "Point amount must be a number")
   local adjusted = self.grader:apply_ruleset(event, amount)
+  if adjusted > 0 and self.active_powers.surge then adjusted = adjusted * 2 end
   self.score = self.score + adjusted
   self.scoreboard:add(event, adjusted)
   self.score_events[#self.score_events + 1] = {event = event, points = adjusted, raw_points = amount}
+  self:juice(adjusted, self.player_cell)
 end
 
 function Game:apply_score_event(event)
   local amount = SCORE_EVENT_POINTS[event]
   assert(amount ~= nil, "Unknown score event: " .. tostring(event))
-  if HAZARD_EVENTS[event] and self.ability_level >= 1 then return false end
+  if HAZARD_EVENTS[event] and self.active_powers.shield then return false end
   local adjusted_amount = self.grader:apply_ruleset(event, amount)
+  if adjusted_amount > 0 and self.active_powers.surge then adjusted_amount = adjusted_amount * 2 end
   self.score = self.score + adjusted_amount
   self.scoreboard:add(event, adjusted_amount)
   self.score_events[#self.score_events + 1] = {event = event, points = adjusted_amount, raw_points = amount}
+  self:juice(adjusted_amount, self.player_cell)
   return true
 end
 
@@ -500,10 +550,10 @@ function Game:jump_height(tile_height)
   return math.sin(math.pi * self.jump_elapsed / JUMP_DURATION) * tile_height * 0.4
 end
 
+-- Activating a power draws one collected book at random and grants its ability.
 function Game:activate_ability()
   if self.phase ~= "playing" then return false end
-  local level = math.min(2, self.books_collected)
-  if level == 0 then
+  if #self.book_inventory == 0 then
     self:announce_text("Collect a book to unlock a special ability")
     return false
   end
@@ -511,13 +561,14 @@ function Game:activate_ability()
     self:announce_text(("Ability ready in %ds"):format(math.ceil(self.ability_cooldown)))
     return false
   end
-  if level <= self.ability_level then
-    self:announce_text("Book powers already active")
-    return false
-  end
-  self.ability_level = level
+  local ability = self.book_inventory[math.random(#self.book_inventory)]
+  self.active_powers[ability] = POWER_DURATION
   self.ability_cooldown = ABILITY_COOLDOWN
-  self:announce_text(level == 1 and "Shield activated" or "Shield + speed activated")
+  self:announce_text(ABILITY_NAMES[ability] .. " activated")
+  self:celebrate(1.0, 0.8, {0.5, 0.9, 1})
+  local x, y = self:cell_center(self.player_cell)
+  self.effects:burst(x, y, {0.5, 0.9, 1})
+  self:play_sound(1.6)
   return true
 end
 
@@ -690,7 +741,10 @@ function Game:enter_cell(cell_id)
     self.boards[self.active_board].book_collected = true
     self.group_books_collected = self.group_books_collected + 1
     self.books_collected = self.books_collected + 1
+    local def = self.boards[self.active_board].book_def or self.book_defs[1]
+    self.book_inventory[#self.book_inventory + 1] = def.ability
     self:apply_score_event("book_collected")
+    self:celebrate(0.6, 0.5, {1, 0.9, 0.4})
     self:announce("book_collected", cell_id)
     self:trigger_effect("collect", cell_id)
   end
@@ -772,6 +826,32 @@ function Game:play_sound(pitch)
     sound:setPitch(pitch or 1)
     sound:play()
   end
+end
+
+-- Floating score numbers, combo pitch, and shake scaled with the size of the gain.
+function Game:juice(points, cell_id)
+  if points == 0 or not self.cells[cell_id] then return end
+  local x, y = self:cell_center(cell_id)
+  local magnitude = math.abs(points)
+  local scale = math.min(2.5, 1 + math.log(magnitude + 1, 10) * 0.6)
+  if points > 0 then
+    self.combo = self.combo + 1
+    self.combo_timer = COMBO_WINDOW
+    local color = magnitude >= 100 and {1, 0.85, 0.2} or {0.5, 1, 0.5}
+    local text = "+" .. magnitude .. (self.combo > 2 and (" x" .. self.combo) or "")
+    self.effects:number(text, x, y - 8, color, scale)
+    if magnitude >= 25 then self.effects:shake(math.min(8, magnitude / 12)) end
+    self:play_sound(1 + math.min(self.combo, 12) * 0.06)
+  else
+    self.combo = 0
+    self.effects:number("-" .. magnitude, x, y - 8, {1, 0.35, 0.3}, scale)
+    self.effects:shake(math.min(10, 3 + magnitude / 4))
+  end
+end
+
+function Game:celebrate(shake, flash, color)
+  self.effects:shake(shake * 10)
+  self.effects:flash(flash, color)
 end
 
 function Game:trigger_effect(effect_type, cell_id)
@@ -1051,41 +1131,57 @@ function Game:visible_cells(layout)
   return visible
 end
 
+function Game:draw_tiles(layout)
+  local batch = self.tile_batch
+  batch:clear()
+  local gap = layout.tile_gap
+  for id, cell in pairs(layout.visible_cells) do
+    local x = layout.x + (cell.column - 1) * layout.tile_width
+    local y = layout.y + (cell.row - 1) * layout.tile_height
+    local color = self.colors[id + 1]
+    local target = self.target_colors[id + 1]
+    local t = self.color_transition
+    batch:setColor(color[1] + (target[1] - color[1]) * t,
+      color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
+    batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
+
+    if self.boards[cell.board_id].visited_path_cells[id] then
+      batch:setColor(1, 1, 0, 0.3)
+      batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(batch)
+end
+
+function Game:draw_books(layout)
+  local batch = self.book_batch
+  batch:clear()
+  local time = love.timer.getTime()
+  for _, board in ipairs(self.boards) do
+    if not board.book_collected and layout.visible_cells[board.goal_cell] then
+      local goal = self.cells[board.goal_cell]
+      local goal_x = layout.x + (goal.column - 1) * layout.tile_width
+      local goal_y = layout.y + (goal.row - 1) * layout.tile_height
+      local bob = math.sin(time * 3 + board.id) * layout.tile_height * 0.05
+      batch:add((board.book_def or self.book_defs[1]).quad, goal_x, goal_y + bob,
+        0, layout.tile_width / BOOK_SIZE, layout.tile_height / BOOK_SIZE)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(batch)
+end
+
 function Game:draw()
   self:update_camera()
   local layout = self:get_layout()
   layout.visible_cells = self:visible_cells(layout)
   self.background:draw(self.shaders.programs.background, love.graphics.getWidth(), layout.status_y)
   local render_fn = function()
-    -- Draw the board cells.
-    local gap = layout.tile_gap
-    for id, cell in pairs(layout.visible_cells) do
-      local x = layout.x + (cell.column - 1) * layout.tile_width
-      local y = layout.y + (cell.row - 1) * layout.tile_height
-      local color = self.colors[id + 1]
-      local target = self.target_colors[id + 1]
-      local t = self.color_transition
-      love.graphics.setColor(color[1] + (target[1] - color[1]) * t,
-        color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
-      love.graphics.rectangle("fill", x, y, layout.tile_width - gap, layout.tile_height - gap)
-
-      if self.boards[cell.board_id].visited_path_cells[id] then
-        love.graphics.setColor(1, 1, 0, 0.3)
-        love.graphics.rectangle("fill", x, y, layout.tile_width - gap, layout.tile_height - gap)
-      end
-    end
-
-    -- Draw goal book.
-    for _, board in ipairs(self.boards) do
-      local goal = self.cells[board.goal_cell]
-      local goal_x = layout.x + (goal.column - 1) * layout.tile_width
-      local goal_y = layout.y + (goal.row - 1) * layout.tile_height
-      love.graphics.setColor(1, 1, 1)
-      if not board.book_collected and layout.visible_cells[board.goal_cell] then
-        love.graphics.draw(self.book_image, self.book_quad, goal_x, goal_y,
-          0, layout.tile_width / 16, layout.tile_height / 16)
-      end
-    end
+    love.graphics.push()
+    love.graphics.translate(self.effects:shake_offset())
+    self:draw_tiles(layout)
+    self:draw_books(layout)
 
     -- Draw entities.
     self.entities:draw(layout)
@@ -1111,6 +1207,8 @@ function Game:draw()
 
     -- Draw effects (particles and floating text).
     self.effects:draw()
+    love.graphics.pop()
+    self.effects:draw_flash(love.graphics.getWidth(), layout.status_y)
   end
 
   -- Composite the game scene with shader effects during transitions.
@@ -1130,8 +1228,12 @@ function Game:draw()
   love.graphics.setColor(0.08, 0.08, 0.1, 1)
   love.graphics.rectangle("fill", 0, layout.status_y, love.graphics.getWidth(), layout.status_height)
   local grader_name = self.grader.ruleset.name
-  local power = self.ability_level >= 2 and "Shield + speed" or
-    (self.ability_level == 1 and "Shield" or "None")
+  local active = {}
+  for name, remaining in pairs(self.active_powers) do
+    active[#active + 1] = ("%s %ds"):format(ABILITY_NAMES[name], math.ceil(remaining))
+  end
+  table.sort(active)
+  local power = #active > 0 and table.concat(active, ", ") or ("none (%d books)"):format(#self.book_inventory)
   local ready = self.ability_cooldown > 0 and ("%ds cooldown"):format(math.ceil(self.ability_cooldown)) or "ready"
   local status_lines = {
     {offset = 8, text = ("%s (%dx%d) | Score %d | Path %d/%d | Shifts +%d/-%d | Books %d")
