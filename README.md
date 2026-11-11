@@ -88,7 +88,8 @@ Long press = 3 seconds <br />
 | Move | Arrow keys | D-pad, analog stick | Left-click and drag | Swipe (1-finger) | 
 | Select | Enter | A | N/A | Short press |
 | Shift Difficulty | Shift L/R | X/Y | Scroll wheel | Swipe (3-finger) |
-| Jump (visual hop) | Space | A | Right-click once | Double-tap |
+| Lunar hop (angled thrust against gravity) | Space | A | Right-click once | Double-tap |
+| Rotate level (gravity rotates with it) | Q / E | L/R shoulder | N/A | N/A |
 | Book ability (random from collected books) | B | B | Middle-click once | Long press (and release to activate) |
 | Pause | Ctrl / Esc | Start | N/A | Swipe upwards from bottom (3-finger) |
 

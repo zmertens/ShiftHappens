@@ -38,6 +38,12 @@ local SCORE_EVENT_POINTS = {
 
 local HAZARD_EVENTS = {fire = true, snake_bite = true, snake_constricts = true}
 local JUMP_DURATION = 0.5
+-- Lunar physics: low gravity that always points to screen-down, and a hop
+-- thrust angled slightly away from straight up (cells/s and cells/s^2).
+local LUNAR_GRAVITY = 2.5
+local HOP_THRUST = 4.5
+local HOP_TILT = math.rad(20)
+local ROTATION_SPEED = 8
 local ABILITY_COOLDOWN = 60
 local POWER_DURATION = 15
 local COMBO_WINDOW = 3
@@ -262,6 +268,9 @@ function Game:start_level(shift_index)
   self.predicted_score = self.grader:predict_score(corrections)
   self:select_board(1)
   self.camera = {x=0, y=0}
+  -- View rotation (radians). The target moves in quarter turns; gravity follows the view.
+  self.rotation_turns, self.rotation_angle = 0, 0
+  self.hop_side = 1
   self:update_camera()
 end
 
@@ -331,6 +340,7 @@ function Game:update(dt)
       self.jump_elapsed = self.jump_elapsed + dt
       if self.jump_elapsed >= JUMP_DURATION then self.jump_elapsed = nil end
     end
+    self:update_rotation(dt)
     self:update_player_physics(dt)
     self:update_camera()
     local body = self.physics.bodies.player
@@ -358,11 +368,68 @@ function Game:adjacent_cell(cell_id, direction)
   return self:cell_at(row, column)
 end
 
+local function snap_zero(v) return math.abs(v) < 1e-9 and 0 or v end
+
+-- Convert a screen-space vector into grid space for the given view angle.
+local function screen_to_grid(x, y, angle)
+  local c, s = math.cos(angle), math.sin(angle)
+  return snap_zero(x * c + y * s), snap_zero(-x * s + y * c)
+end
+
+local function grid_to_screen(x, y, angle)
+  return screen_to_grid(x, y, -angle)
+end
+
+local function direction_name(x, y)
+  if math.abs(x) > math.abs(y) then return x < 0 and "left" or "right" end
+  return y < 0 and "up" or "down"
+end
+
+function Game:rotation_target()
+  return self.rotation_turns * math.pi / 2
+end
+
+-- Screen-relative cardinal direction -> grid direction name for the current view.
+function Game:screen_direction(direction)
+  local d = DIRECTIONS[direction]
+  local x, y = screen_to_grid(d.column, d.row, self:rotation_target())
+  return direction_name(x, y)
+end
+
+-- Rotate the level a quarter turn (1 = clockwise); gravity rotates with it.
+function Game:rotate_level(turns)
+  if self.phase ~= "playing" then return false end
+  self.rotation_turns = self.rotation_turns + turns
+  self.movement_path = nil
+  return true
+end
+
+-- Grid-space gravity vector for the current (animated) view angle.
+function Game:gravity_vector()
+  return screen_to_grid(0, LUNAR_GRAVITY, self.rotation_angle)
+end
+
+function Game:update_rotation(dt)
+  local target = self:rotation_target()
+  local blend = 1 - math.exp(-ROTATION_SPEED * dt)
+  self.rotation_angle = self.rotation_angle + (target - self.rotation_angle) * blend
+  if math.abs(target - self.rotation_angle) < 1e-4 then self.rotation_angle = target end
+end
+
+-- Map a screen point to the unrotated layout space used for cell lookup.
+function Game:unrotate_point(x, y)
+  local layout = self:get_layout()
+  local cx, cy = love.graphics.getWidth() / 2, layout.status_y / 2
+  local gx, gy = screen_to_grid(x - cx, y - cy, self.rotation_angle)
+  return gx + cx, gy + cy
+end
+
 function Game:move(direction)
   if self.phase ~= "playing" then
     return
   end
   assert(DIRECTIONS[direction], "Unknown movement direction: " .. tostring(direction))
+  direction = self:screen_direction(direction)
   self.facing = direction
   self:update_player_quad()
   local destination = self:adjacent_cell(self.player_cell, direction)
@@ -386,6 +453,9 @@ function Game:movement_input()
   if love.keyboard.isDown("right", "d") then x = x + 1 end
   if love.keyboard.isDown("up", "w") then y = y - 1 end
   if love.keyboard.isDown("down", "s") then y = y + 1 end
+  local function finish(ix, iy)
+    return screen_to_grid(ix, iy, self:rotation_target())
+  end
   for _, joystick in ipairs(love.joystick.getJoysticks()) do
     if joystick:isGamepad() then
       if joystick:isGamepadDown("dpleft") then x = x - 1 end
@@ -397,7 +467,7 @@ function Game:movement_input()
       if math.abs(axis_y) >= 0.7 then y = y + (axis_y < 0 and -1 or 1) end
     end
   end
-  return x, y
+  return finish(x, y)
 end
 
 function Game:steer_player(x, y)
@@ -434,6 +504,7 @@ function Game:resolve_player_axis(axis, velocity)
 end
 
 function Game:update_player_physics(dt)
+  self.physics:set_gravity(self:gravity_vector())
   local input_x, input_y = self:movement_input()
   if input_x ~= 0 or input_y ~= 0 then self.movement_path = nil end
   -- Small steps cannot skip scoring cells, collision events, or board boundaries.
@@ -541,6 +612,19 @@ end
 
 function Game:jump()
   if self.phase ~= "playing" or self.jump_elapsed then return false end
+  local gx, gy = self:gravity_vector()
+  local length = math.sqrt(gx * gx + gy * gy)
+  local up_x, up_y = -gx / length, -gy / length
+  -- Screen-right expressed in grid space is perpendicular to "up".
+  local right_x, right_y = screen_to_grid(1, 0, self.rotation_angle)
+  local facing = DIRECTIONS[self.facing]
+  local screen_x = grid_to_screen(facing.column, facing.row, self.rotation_angle)
+  if math.abs(screen_x) > 0.5 then self.hop_side = screen_x < 0 and -1 or 1 end
+  local side = math.sin(HOP_TILT) * self.hop_side
+  local lift = math.cos(HOP_TILT)
+  local ix = HOP_THRUST * (up_x * lift + right_x * side)
+  local iy = HOP_THRUST * (up_y * lift + right_y * side)
+  if not self.physics:hop("player", ix, iy) then return false end
   self.jump_elapsed = 0
   return true
 end
@@ -889,6 +973,10 @@ function Game:keypressed(key)
       self:shift_down()
     elseif key == "b" then
       self:activate_ability()
+    elseif key == "q" then
+      self:rotate_level(-1)
+    elseif key == "e" then
+      self:rotate_level(1)
     elseif key == "space" then
       self:jump()
     end
@@ -930,6 +1018,8 @@ function Game:gamepadpressed(button)
   elseif button == "y" then self:shift_up()
   elseif button == "x" then self:shift_down()
   elseif button == "b" then self:activate_ability()
+  elseif button == "leftshoulder" then self:rotate_level(-1)
+  elseif button == "rightshoulder" then self:rotate_level(1)
   elseif button == "a" then
     if self.phase == "playing" then self:jump()
     else self:keypressed("return") end
@@ -973,8 +1063,9 @@ function Game:mousepressed(x, y, button)
     self.mouse_drag = nil
     return
   end
-  local column = math.floor((x - layout.x) / layout.tile_width) + 1
-  local row = math.floor((y - layout.y) / layout.tile_height) + 1
+  local gx, gy = self:unrotate_point(x, y)
+  local column = math.floor((gx - layout.x) / layout.tile_width) + 1
+  local row = math.floor((gy - layout.y) / layout.tile_height) + 1
   if column >= 1 and column <= self.columns and row >= 1 and row <= self.rows then
     self:move_toward_cell(column, row)
   end
@@ -990,8 +1081,9 @@ function Game:mousemoved(x, y)
   if math.max(math.abs(dx), math.abs(dy)) < layout.tile_width * 0.4 then
     return
   end
-  local column = math.floor((x - layout.x) / layout.tile_width) + 1
-  local row = math.floor((y - layout.y) / layout.tile_height) + 1
+  local gx, gy = self:unrotate_point(x, y)
+  local column = math.floor((gx - layout.x) / layout.tile_width) + 1
+  local row = math.floor((gy - layout.y) / layout.tile_height) + 1
   if column >= 1 and column <= self.columns and row >= 1 and row <= self.rows then
     self:move_toward_cell(column, row)
   end
@@ -1118,10 +1210,17 @@ end
 
 function Game:visible_cells(layout)
   local visible = {}
-  local first_row = math.max(1, math.floor(-layout.y / layout.tile_height) + 1)
-  local last_row = math.min(self.rows, math.ceil((layout.status_y - layout.y) / layout.tile_height))
-  local first_column = math.max(1, math.floor(-layout.x / layout.tile_width) + 1)
-  local last_column = math.min(self.columns, math.ceil((love.graphics.getWidth() - layout.x) / layout.tile_width))
+  -- A rotated view can reveal corners outside the axis-aligned viewport.
+  local width, height = love.graphics.getWidth(), layout.status_y
+  local pad_x, pad_y = 0, 0
+  if self.rotation_angle ~= 0 then
+    local radius = math.sqrt(width * width + height * height) / 2
+    pad_x, pad_y = radius - width / 2, radius - height / 2
+  end
+  local first_row = math.max(1, math.floor((-pad_y - layout.y) / layout.tile_height) + 1)
+  local last_row = math.min(self.rows, math.ceil((height + pad_y - layout.y) / layout.tile_height))
+  local first_column = math.max(1, math.floor((-pad_x - layout.x) / layout.tile_width) + 1)
+  local last_column = math.min(self.columns, math.ceil((width + pad_x - layout.x) / layout.tile_width))
   for row = first_row, last_row do
     for column = first_column, last_column do
       local id = self:cell_at(row, column)
@@ -1180,6 +1279,10 @@ function Game:draw()
   local render_fn = function()
     love.graphics.push()
     love.graphics.translate(self.effects:shake_offset())
+    local view_x, view_y = love.graphics.getWidth() / 2, layout.status_y / 2
+    love.graphics.translate(view_x, view_y)
+    love.graphics.rotate(self.rotation_angle)
+    love.graphics.translate(-view_x, -view_y)
     self:draw_tiles(layout)
     self:draw_books(layout)
 
@@ -1317,7 +1420,7 @@ function Game:draw_menu()
     love.graphics.printf(prefix .. option, 0, height * (0.4 + (index - 1) * 0.08), width, "center")
   end
   love.graphics.printf("Arrow keys / D-pad: select     Enter / A: choose     Esc / Start: resume", 0, height * 0.75, width, "center")
-  love.graphics.printf("Shift L/R or wheel: shift difficulty     Space / A: jump     B: book powers", 0, height * 0.80, width, "center")
+  love.graphics.printf("Shift L/R or wheel: shift difficulty     Space / A: hop     Q / E: rotate level     B: book powers", 0, height * 0.80, width, "center")
 end
 
 return Game
