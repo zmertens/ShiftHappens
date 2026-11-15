@@ -275,6 +275,7 @@ function Game:start_level(shift_index)
   -- View rotation (radians), animated toward quarter turns.
   self.rotation_turns, self.rotation_angle = 0, 0
   self:update_camera()
+  self:position_fire(true)
 end
 
 function Game:select_board(index)
@@ -311,6 +312,20 @@ function Game:compute_colors(transition)
   return colors
 end
 
+function Game:position_fire(reset)
+  local body = self.physics.bodies.player
+  local direction = DIRECTIONS[self.facing]
+  local hop = self:jump_height(32)
+  local x = (body.column - 1 - direction.column * 0.85) * 32 - math.sin(self.rotation_angle) * hop
+  local y = (body.row - 1 - direction.row * 0.85) * 32 - math.cos(self.rotation_angle) * hop
+  self.effects:position_fire(x, y, reset)
+end
+
+function Game:update_effects(dt)
+  self:position_fire()
+  self.effects:update(dt, self.books_collected, self.score, self.run.target)
+end
+
 function Game:update(dt)
   if self.phase == "paused" or self.phase == "loss" then return end
   self.transition_elapsed = (self.transition_elapsed + dt) % (8 * self.transition_interval)
@@ -323,7 +338,7 @@ function Game:update(dt)
 
   if self.phase == "transitioning" then
     self:update_level_transition(dt)
-    self.effects:update(dt, self.books_collected, self.score, self.run.target)
+    self:update_effects(dt)
     return
   end
 
@@ -347,7 +362,7 @@ function Game:update(dt)
     self:update_rotation(dt)
     self:update_player_physics(dt)
     if self.phase ~= "playing" then
-      self.effects:update(dt, self.books_collected, self.score, self.run.target)
+      self:update_effects(dt)
       return
     end
     self:update_camera()
@@ -366,7 +381,7 @@ function Game:update(dt)
     self:check_outcome()
   end
 
-  self.effects:update(dt, self.books_collected, self.score, self.run.target)
+  self:update_effects(dt)
 end
 
 function Game:adjacent_cell(cell_id, direction)
@@ -743,6 +758,7 @@ function Game:teleport_to_checkpoint(restore_points)
   self.mouse_drag, self.movement_path, self.touches = nil, nil, {}
   if restore_points then self.run_finished = false end
   self:update_camera()
+  self:position_fire(true)
 end
 
 function Game:set_auto_route_cell(cell_id)
@@ -764,6 +780,7 @@ function Game:respawn_platform_player()
   self.physics:place_on_platform("player", cell)
   self.movement_path = nil
   self:update_camera()
+  self:position_fire(true)
 end
 
 -- A corrupt or unreadable history disables saving so it is never overwritten.
@@ -1304,16 +1321,15 @@ function Game:draw()
       player_x + offset_x + layout.tile_width / 2 + jump_x,
       player_y + offset_y + layout.tile_height / 2 + jump_y,
       math.min(layout.tile_width, layout.tile_height))
+    self.effects:draw_fire_swarm(
+      layout.x + layout.tile_width / 2,
+      layout.y + layout.tile_height / 2,
+      math.min(layout.tile_width, layout.tile_height))
     love.graphics.setColor(1, 1, 1)
     love.graphics.draw(self.player_image, self.player_quad,
       player_x + offset_x + (layout.tile_width - player_size) / 2 + jump_x,
       player_y + offset_y + (layout.tile_height - player_size) / 2 + jump_y,
       0, player_size / frame_width, player_size / frame_height)
-    self.effects:draw_fire_swarm(
-      player_x + offset_x + layout.tile_width / 2 + jump_x,
-      player_y + offset_y + layout.tile_height / 2 + jump_y,
-      math.min(layout.tile_width, layout.tile_height))
-
     -- Draw effects (particles and floating text).
     self.effects:draw()
     love.graphics.pop()

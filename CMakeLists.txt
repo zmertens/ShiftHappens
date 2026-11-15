@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(ShiftHappens VERSION 0.1.7 LANGUAGES C CXX)
+project(ShiftHappens VERSION 0.2.1 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "This LÖVE toolchain requires Windows and the Microsoft C++ compiler.")

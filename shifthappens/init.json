@@ -1,7 +1,7 @@
 {
     "about_details": ["Swipe and find paths, collect books, and shift happens\n",
         "games,puzzles,mazes,lua,love2d\n"],
-    "audio_volume": 0,
+    "audio_volume": 40,
     "auto_run": false,
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
     "book_abilities": {"0": "shield", "9": "speed", "18": "surge", "27": "shield", "36": "speed", "45": "surge"},

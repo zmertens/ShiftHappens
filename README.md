@@ -129,8 +129,8 @@ movement speed also increase with the player's current points. JSON board
 dimensions stay unchanged; the single-board fallback grows along its difficulty
 ladder.
 
-Fire is a player-centered visual indicator rather than a board hazard. Its
-particle density and brightness rise with current points and cap when the
+Fire trails behind the player as a visual indicator rather than a board hazard.
+Its particle density and brightness rise with current points and cap when the
 current run target is reached; fire never subtracts points.
 
 At zero or fewer points, gameplay freezes on a scoreboard showing the highest

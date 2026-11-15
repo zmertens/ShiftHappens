@@ -51,6 +51,27 @@ return function(suite, game)
   suite:assert_true(fire:getEmissionRate() == max_fire_rate and capped_fire_color[4] == max_fire_color[4],
     "Fire swarm intensity caps at the current run target")
 
+  local fire_canvas = love.graphics.newCanvas(192, 96)
+  local function render_fire()
+    love.graphics.push("all")
+    love.graphics.setCanvas(fire_canvas)
+    love.graphics.clear(0, 0, 0, 0)
+    effects:draw_fire_swarm(0, 0, 32)
+    love.graphics.pop()
+    return fire_canvas:newImageData()
+  end
+  fire:setSpeed(0)
+  fire:setEmissionArea("uniform", 0, 0)
+  effects:position_fire(32, 48, true)
+  local old_fire = render_fire():getString()
+  effects:position_fire(128, 48)
+  suite:assert_equal(render_fire():getString(), old_fire,
+    "Moving the fire emitter leaves existing particles in world space")
+  effects:position_fire(128, 48, true)
+  local reset_fire = render_fire():getString()
+  suite:assert_true(reset_fire ~= old_fire and fire:getCount() == 1,
+    "Resetting the trail removes old particles and emits at the new position")
+
   local canvas = love.graphics.newCanvas(96, 96)
   local function render()
     love.graphics.push("all")
@@ -106,7 +127,7 @@ return function(suite, game)
       player_draw = {...}
     elseif drawable == game.effects.fire_swarm then
       fire_draw = {...}
-      suite:assert_true(player_draw ~= nil, "Fire swarm draws over the player sprite")
+      suite:assert_equal(player_draw, nil, "Fire trail draws behind the player sprite")
     end
     return original_draw(drawable, ...)
   end
@@ -116,10 +137,27 @@ return function(suite, game)
       and aura_draw[2] == layout.y + (player.row - 0.5) * layout.tile_height + offset_y
         - game:jump_height(layout.tile_height),
     "Aura follows the player's camera-relative physics and jump position")
-  suite:assert_true(fire_draw[1] == aura_draw[1] and fire_draw[2] == aura_draw[2],
-    "Fire swarm stays centered on the moving and jumping player")
+  suite:assert_true(fire_draw[1] == layout.x + layout.tile_width / 2
+      and fire_draw[2] == layout.y + layout.tile_height / 2,
+    "Fire trail is drawn in camera-relative world coordinates")
+  for direction, delta in pairs({up = {0, -1}, down = {0, 1}, left = {-1, 0}, right = {1, 0}}) do
+    game.facing = direction
+    game:position_fire()
+    local x, y = game.effects.fire_swarm:getPosition()
+    suite:assert_true(math.abs(x - (body.column - 1 - delta[1] * 0.85) * 32) < 0.001
+        and math.abs(y - ((body.row - 1 - delta[2] * 0.85) * 32 - game:jump_height(32))) < 0.001,
+      "Fire emits behind the player facing " .. direction .. " while jumping")
+  end
   for _, angle in ipairs({math.pi / 4, math.pi / 2}) do
     game.rotation_angle = angle
+    game:position_fire()
+    local fire_x, fire_y = game.effects.fire_swarm:getPosition()
+    local direction = ({up = {0, -1}, down = {0, 1}, left = {-1, 0}, right = {1, 0}})[game.facing]
+    suite:assert_true(math.abs(fire_x - ((body.column - 1 - direction[1] * 0.85) * 32
+          - math.sin(angle) * game:jump_height(32))) < 0.001
+        and math.abs(fire_y - ((body.row - 1 - direction[2] * 0.85) * 32
+          - math.cos(angle) * game:jump_height(32))) < 0.001,
+      "Fire emission follows the screen-up hop as the view rotates")
     local screen_dx, screen_dy
     love.graphics.draw = function(drawable, ...)
       if drawable == game.effects.aura then
@@ -154,6 +192,10 @@ return function(suite, game)
   game:start_level(4)
   suite:assert_true(game.effects.aura == persistent_aura, "Level changes preserve the cached aura system")
   suite:assert_true(game.effects.fire_swarm == persistent_fire, "Level changes preserve the fire swarm")
+  suite:assert_equal(persistent_fire:getCount(), 1, "Level changes clear the old fire trail")
+  persistent_fire:emit(10)
+  game:teleport_to_checkpoint(false)
+  suite:assert_equal(persistent_fire:getCount(), 1, "Checkpoint teleports clear the old fire trail")
   game:award_points("snake_constricts", -game.score)
   game:check_outcome()
   game:recover_from_loss()

@@ -59,15 +59,14 @@ function Effects.new(particle_images, fire_sprite)
     fire:setQuads(unpack(fire_sprite.quads[1]))
     fire:setOffset(fire_sprite.tile_size / 2, fire_sprite.tile_size / 2)
     fire:setParticleLifetime(0.35, 0.9)
-    fire:setEmissionArea("normal", 9, 6)
+    fire:setEmissionArea("uniform", 3, 3)
     fire:setDirection(-math.pi / 2)
     fire:setSpread(math.pi * 2)
-    fire:setSpeed(6, 24)
+    fire:setSpeed(4, 12)
     fire:setLinearDamping(1, 3)
     fire:setSizes(0.12, 0.2, 0.05)
     self.fire_swarm = fire
     self:set_fire_points(0, 1)
-    fire:emit(1)
   end
   return self
 end
@@ -86,6 +85,17 @@ function Effects:set_fire_points(points, target)
   self.fire_swarm:setEmissionRate(FIRE_BASE_RATE + (FIRE_MAX_RATE - FIRE_BASE_RATE) * intensity)
   local alpha = 0.25 + 0.75 * intensity
   self.fire_swarm:setColors(1, 1, 1, alpha, 1, 0.8, 0.35, alpha, 1, 0.2, 0.05, 0)
+end
+
+function Effects:position_fire(x, y, reset)
+  if not self.fire_swarm then return end
+  if reset then
+    self.fire_swarm:reset()
+    self.fire_swarm:setPosition(x, y)
+    self.fire_swarm:emit(1)
+  else
+    self.fire_swarm:moveTo(x, y)
+  end
 end
 
 function Effects:burst(x, y, color)
