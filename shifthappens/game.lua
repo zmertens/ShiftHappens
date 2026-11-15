@@ -1,7 +1,6 @@
 local json = require("json")
 local Grader = require("grader")
 local Scoring = require("scoring")
-local RuleChecker = require("rule_checker")
 local Level = require("level")
 local Entities = require("entities")
 local Effects = require("effects")
@@ -9,6 +8,10 @@ local Shaders = require("shaders")
 local Physics = require("physics")
 local Background = require("background")
 local World = require("world")
+local maze = require("maze")
+local Run = require("run")
+local Guide = require("guide")
+local UI = require("game_ui")
 
 local Game = {}
 Game.__index = Game
@@ -29,20 +32,13 @@ local SCORE_EVENT_POINTS = {
   book_collected = 50,
   cheese_collected = 25,
   mouse_found = 10,
-  fire = -5,
   snake_bite = -10,
   snake_constricts = -25,
-  shift_up = 0,
   win = 500,
 }
 
-local HAZARD_EVENTS = {fire = true, snake_bite = true, snake_constricts = true}
-local JUMP_DURATION = 0.5
--- Lunar physics: low gravity that always points to screen-down, and a hop
--- thrust angled slightly away from straight up (cells/s and cells/s^2).
-local LUNAR_GRAVITY = 2.5
-local HOP_THRUST = 4.5
-local HOP_TILT = math.rad(20)
+local HAZARD_EVENTS = {snake_bite = true, snake_constricts = true}
+local JUMP_DURATION = 0.35
 local ROTATION_SPEED = 8
 local ABILITY_COOLDOWN = 60
 local POWER_DURATION = 15
@@ -79,6 +75,10 @@ local function read_config()
   local config = json.decode(contents)
   assert(config.show_tile_walls == nil or type(config.show_tile_walls) == "boolean",
     "show_tile_walls must be a boolean")
+  assert(config.platform_movement == nil or type(config.platform_movement) == "boolean",
+    "platform_movement must be a boolean")
+  assert(config.auto_run == nil or type(config.auto_run) == "boolean",
+    "auto_run must be a boolean")
   return config
 end
 
@@ -91,12 +91,16 @@ end
 function Game.new(config_override)
   local self = setmetatable({}, Game)
   self.config = config_override or read_config()
+  local seed = self.config.seed
+  assert(seed == nil or (type(seed) == "number" and seed % 1 == 0
+    and seed >= 1 and seed <= 2147483647), "seed must be an integer from 1 to 2147483647")
+  self.seed = seed or love.math.random(1, 2147483647)
   self.maze_configs = self.config.maze_file and Level.load_configs(self.config.maze_file) or nil
   self.generation = 0
+  self.game_number = 0
+  self.session_totals = {games_won = 0, levels_played = 0}
   self.score = 0
   self.score_events = {}
-  self.positive_shifts = 0
-  self.negative_shifts = 0
   self.scoreboard = Scoring.Scoreboard.new()
   self:load_score_history()
   self.books_collected = 0
@@ -104,7 +108,7 @@ function Game.new(config_override)
   self.active_powers = {}
   self.ability_cooldown = 0
   self.combo, self.combo_timer = 0, 0
-  self.shift_index = 3 -- Steady difficulty
+  self.shift_index = 1
   self.phase = "playing"
   self.movement_path = nil
   self.menu_selection = 1
@@ -140,7 +144,7 @@ function Game.new(config_override)
   for _, path in ipairs(self.config.particle_textures) do
     self.particle_images[#self.particle_images + 1] = load_image(path)
   end
-  self.effects = Effects.new(self.particle_images)
+  self.effects = Effects.new(self.particle_images, self.entity_sprites.fire)
 
   self.sounds = {}
   for _, path in ipairs(self.config.soundfx) do
@@ -154,7 +158,6 @@ function Game.new(config_override)
   self.music:play()
 
   self.grader = Grader.new("classic")
-  self.rule_checker = RuleChecker.new(5)
 
   self.shaders = Shaders.new()
   self.active_shader = "wave"
@@ -167,18 +170,24 @@ function Game.new(config_override)
   self.mouse_drag = nil
   self.last_tap_time = nil
 
-  self:start_level(self.shift_index)
+  self:start_game()
+  self:open_menu()
   return self
 end
 
--- Rebuild the configured group, while retaining the run's score and background.
+function Game:start_game()
+  self.previous_target = self.run and self.run.target
+  self.game_number = self.game_number + 1
+  self:start_level(math.min(#Level.SHIFTS, self.game_number))
+end
+
+-- Only a new game rebuilds the world; checkpoint teleports retain it.
 function Game:start_level(shift_index)
   self.shift_index = Level.clamp_shift(shift_index)
-  if self.shift_index == 1 then
-    self.book_inventory = {}
-    self.active_powers = {}
-    self.ability_cooldown = 0
-  end
+  self.book_inventory, self.active_powers = {}, {}
+  self.books_collected, self.ability_cooldown = 0, 0
+  self.score_events, self.combo, self.combo_timer = {}, 0, 0
+  self.run_finished, self.last_run, self.last_run_is_best = false, nil, false
   self.jump_elapsed = nil
   self.last_tap_time = nil
   self.level_transition = nil
@@ -186,11 +195,12 @@ function Game:start_level(shift_index)
   self.touches = {}
   self.mouse_drag = nil
   self.generation = self.generation + 1
+  self.level_seed = (self.seed + self.generation - 2) % 2147483647 + 1
   local level, err
   if self.maze_configs then
     level = World.generate(self.maze_configs, self.shift_index, self.generation)
   else
-    level, err = Level.generate(self.shift_index)
+    level, err = Level.generate(self.shift_index, self.level_seed)
     if level then
       level.boards = {level}
       level.id, level.id_offset, level.column_offset = 1, 0, 0
@@ -201,6 +211,11 @@ function Game:start_level(shift_index)
     end
   end
   assert(level, err or "maze generation failed")
+  -- Maze calls may reseed/consume the shared RNG; gameplay starts afterwards.
+  maze.seed(self.level_seed)
+  local low, high = Run.target_bounds(self.game_number, self.previous_target)
+  self.run = Run.new(maze.get_int(low, high))
+  self.score, self.scoreboard = self.run.points, self.run.scoreboard
   self.level = level
   self.rows = level.rows
   self.columns = level.columns
@@ -208,69 +223,57 @@ function Game:start_level(shift_index)
   self.distances = level.distances
   self.lines = level.lines
   self.boards = level.boards
+  self.guide = Guide.new(self.boards, self.cells, self.config.auto_run, self.config.platform_movement)
 
   self.player_cell = 0
   self.goal_cell = self.boards[1].goal_cell
   self.facing = "down"
   self.frame = 0
   self:update_player_quad()
-  self:set_scoring_path(self.player_cell, self.goal_cell)
   self.colors = self:compute_colors(0)
   self.target_colors = self:compute_colors(1)
   self.color_transition = 0
-  self.book_collected = false
-  self.group_books_collected = 0
-  self.group_complete = false
   self.phase = "playing"
   self.movement_path = nil
 
   -- Initialize physics for player.
   self.physics = Physics.new()
   local player_cell = self.cells[self.player_cell]
-  self.physics:spawn("player", player_cell.row, player_cell.column, 32)
+  local player_body = self.physics:spawn("player", player_cell.row, player_cell.column, 32)
+  if self.config.auto_run then
+    self.auto_route_index, self.auto_route_fraction = 1, 0
+    local start = self.cells[self.guide.route[1]]
+    player_body.row, player_body.column = start.row, start.column
+    self.platform_board = nil
+  elseif self.config.platform_movement then
+    self.physics:enable_platformer("player", self.guide.platforms)
+    self.physics:place_on_platform("player", player_cell)
+    self.platform_board = self.boards[1].id
+  else
+    self.platform_board = nil
+  end
 
   self.entities = Entities.new(self.cells, self.rows, self.columns, self.entity_sprites)
   self.entities.move_interval = self.maze_configs and (1.8 - self.shift_index * 0.2) or 1
-  local corrections = {}
   for _, board in ipairs(self.boards) do
-    board.book_collected, board.path_score = false, 0
-    board.book_def = self.book_defs[math.random(#self.book_defs)]
-    board.scoring_path = board.scoring_path or self.scoring_path
-    board.path_score_total = (#board.scoring_path - 1) * #board.scoring_path / 2
-    board.visited_path_cells, board.path_step_by_cell = {}, {}
-    local reserved = {[board.start_cell - board.id_offset]=true,
-      [board.goal_cell - board.id_offset]=true}
+    board.book_def = self.book_defs[maze.get_int(1, #self.book_defs)]
+    local reserved = {}
+    for _, id in ipairs(board.cheese_cells) do reserved[id - board.id_offset] = true end
+    if board.book_cell then reserved[board.book_cell - board.id_offset] = true end
     for index, id in ipairs(board.scoring_path) do
-      board.path_step_by_cell[id] = index - 1
-      if index <= 3 then reserved[id - board.id_offset] = true end
+      if index <= Guide.LEAD + 1 then reserved[id - board.id_offset] = true end
     end
-    local board_corrections = {}
     for _, spawn in ipairs(Entities.spawn_plan(board.rows, board.columns, reserved,
         self.maze_configs and self.shift_index / 3 or 1)) do
       spawn.cell = spawn.cell + board.id_offset
       self.entities:spawn(spawn.type, spawn.cell)
-      local cell = self.cells[spawn.cell]
-      corrections[#corrections + 1] = {
-        row = cell.row, column = cell.column, mark = Entities.DEFS[spawn.type].mark,
-      }
-      board_corrections[#board_corrections + 1] = {
-        row=cell.row, column=cell.local_column, mark=Entities.DEFS[spawn.type].mark}
     end
-    local goal = self.cells[board.goal_cell]
-    corrections[#corrections + 1] = {row=goal.row, column=goal.column, mark="$"}
-    board_corrections[#board_corrections + 1] = {row=goal.row, column=goal.local_column, mark="$"}
-    board.mask_lines = self.grader:place_corrections(
-      Grader.blank_mask(board.rows, board.columns), board_corrections)
-    board.final_mask = Grader.finalize_mask(board.mask_lines)
   end
-  self.mask_corrections = corrections
-  self.mask_lines, self.final_mask = self.boards[1].mask_lines, self.boards[1].final_mask
-  self.predicted_score = self.grader:predict_score(corrections)
+  self.guide:populate(self.entities)
   self:select_board(1)
   self.camera = {x=0, y=0}
-  -- View rotation (radians). The target moves in quarter turns; gravity follows the view.
+  -- View rotation (radians), animated toward quarter turns.
   self.rotation_turns, self.rotation_angle = 0, 0
-  self.hop_side = 1
   self:update_camera()
 end
 
@@ -309,7 +312,7 @@ function Game:compute_colors(transition)
 end
 
 function Game:update(dt)
-  if self.phase == "paused" then return end
+  if self.phase == "paused" or self.phase == "loss" then return end
   self.transition_elapsed = (self.transition_elapsed + dt) % (8 * self.transition_interval)
   local progress = self.transition_elapsed / (8 * self.transition_interval)
   local transition = progress <= 1 and progress or 2 - progress
@@ -320,11 +323,12 @@ function Game:update(dt)
 
   if self.phase == "transitioning" then
     self:update_level_transition(dt)
-    self.effects:update(dt, self.books_collected)
+    self.effects:update(dt, self.books_collected, self.score, self.run.target)
     return
   end
 
   if self.phase == "playing" then
+    self.run:visit_board(self.active_board)
     self.ability_cooldown = math.max(0, self.ability_cooldown - dt)
     for name, remaining in pairs(self.active_powers) do
       if remaining - dt <= 0 then
@@ -342,23 +346,27 @@ function Game:update(dt)
     end
     self:update_rotation(dt)
     self:update_player_physics(dt)
+    if self.phase ~= "playing" then
+      self.effects:update(dt, self.books_collected, self.score, self.run.target)
+      return
+    end
     self:update_camera()
     local body = self.physics.bodies.player
     self.background:update(dt,
       (body.column - 1) / math.max(1, self.columns - 1) * 2 - 1,
       (body.row - 1) / math.max(1, self.rows - 1) * 2 - 1)
 
-    -- Update entities.
+    local contacts = self.guide:update(dt, self.physics:speed_limit("player"), self.score,
+      self.player_cell, self.entities)
+    for _, id in ipairs(contacts) do self:handle_contact_event("mouse_found", id) end
     local events = self.phase == "playing" and self.entities:update(dt, self.player_cell) or {}
     for _, event in ipairs(events) do
       self:handle_contact_event(event, self.player_cell)
     end
-    if #events > 0 then
-      self:check_loss()
-    end
+    self:check_outcome()
   end
 
-  self.effects:update(dt, self.books_collected)
+  self.effects:update(dt, self.books_collected, self.score, self.run.target)
 end
 
 function Game:adjacent_cell(cell_id, direction)
@@ -376,10 +384,6 @@ local function screen_to_grid(x, y, angle)
   return snap_zero(x * c + y * s), snap_zero(-x * s + y * c)
 end
 
-local function grid_to_screen(x, y, angle)
-  return screen_to_grid(x, y, -angle)
-end
-
 local function direction_name(x, y)
   if math.abs(x) > math.abs(y) then return x < 0 and "left" or "right" end
   return y < 0 and "up" or "down"
@@ -392,21 +396,19 @@ end
 -- Screen-relative cardinal direction -> grid direction name for the current view.
 function Game:screen_direction(direction)
   local d = DIRECTIONS[direction]
-  local x, y = screen_to_grid(d.column, d.row, self:rotation_target())
+  local x, y = screen_to_grid(d.column, d.row, self.rotation_angle)
   return direction_name(x, y)
 end
 
--- Rotate the level a quarter turn (1 = clockwise); gravity rotates with it.
+-- Rotate the view a quarter turn (1 = clockwise).
 function Game:rotate_level(turns)
   if self.phase ~= "playing" then return false end
   self.rotation_turns = self.rotation_turns + turns
+  if self.config.platform_movement and not self.config.auto_run then
+    self.physics:set_platform_rotation("player", self.rotation_turns)
+  end
   self.movement_path = nil
   return true
-end
-
--- Grid-space gravity vector for the current (animated) view angle.
-function Game:gravity_vector()
-  return screen_to_grid(0, LUNAR_GRAVITY, self.rotation_angle)
 end
 
 function Game:update_rotation(dt)
@@ -447,14 +449,15 @@ function Game:move_toward_cell(column, row)
   if id ~= nil then self.movement_path = {id} end
 end
 
-function Game:movement_input()
+function Game:movement_input(screen_space)
   local x, y = 0, 0
   if love.keyboard.isDown("left", "a") then x = x - 1 end
   if love.keyboard.isDown("right", "d") then x = x + 1 end
   if love.keyboard.isDown("up", "w") then y = y - 1 end
   if love.keyboard.isDown("down", "s") then y = y + 1 end
   local function finish(ix, iy)
-    return screen_to_grid(ix, iy, self:rotation_target())
+    if screen_space then return ix, iy end
+    return screen_to_grid(ix, iy, self.rotation_angle)
   end
   for _, joystick in ipairs(love.joystick.getJoysticks()) do
     if joystick:isGamepad() then
@@ -472,14 +475,15 @@ end
 
 function Game:steer_player(x, y)
   if x ~= 0 then
-    self.facing = x < 0 and "left" or "right"
-    self.physics:steer("player", self.facing)
+    self.physics:steer("player", x < 0 and "left" or "right", math.abs(x))
   end
   if y ~= 0 then
-    self.facing = y < 0 and "up" or "down"
-    self.physics:steer("player", self.facing)
+    self.physics:steer("player", y < 0 and "up" or "down", math.abs(y))
   end
-  if x ~= 0 or y ~= 0 then self:update_player_quad() end
+  if x ~= 0 or y ~= 0 then
+    self.facing = direction_name(x, y)
+    self:update_player_quad()
+  end
 end
 
 function Game:resolve_player_axis(axis, velocity)
@@ -504,7 +508,49 @@ function Game:resolve_player_axis(axis, velocity)
 end
 
 function Game:update_player_physics(dt)
-  self.physics:set_gravity(self:gravity_vector())
+  if self.config.auto_run then
+    local body = self.physics.bodies.player
+    local speed = self.physics:speed_limit("player")
+      * self.run:speed_multiplier() * (self.active_powers.speed and BOOST_MULTIPLIER or 1)
+    local remaining = dt * speed
+    while remaining > 0 and self.phase == "playing" do
+      local distance = math.min(remaining, 1 - self.auto_route_fraction)
+      self.auto_route_fraction = self.auto_route_fraction + distance
+      remaining = remaining - distance
+      if self.auto_route_fraction >= 1 then
+        self.auto_route_index = self.auto_route_index % #self.guide.route + 1
+        self.auto_route_fraction = 0
+        local id = self.guide.route[self.auto_route_index]
+        if id ~= self.player_cell then self:enter_cell(id) end
+      end
+    end
+    local cell = self.cells[self.guide.route[self.auto_route_index]]
+    local next_cell = self.cells[self.guide.route[self.auto_route_index % #self.guide.route + 1]]
+    body.row = cell.row + (next_cell.row - cell.row) * self.auto_route_fraction
+    body.column = cell.column + (next_cell.column - cell.column) * self.auto_route_fraction
+    body.vx, body.vy = (next_cell.column - cell.column) * speed, (next_cell.row - cell.row) * speed
+    if body.vx ~= 0 or body.vy ~= 0 then
+      self.facing = direction_name(body.vx, body.vy)
+      self:update_player_quad()
+    end
+    return
+  end
+  if self.config.platform_movement then
+    local input_x = self:movement_input(true)
+    local body = self.physics.bodies.player
+    body.speed_multiplier = self.run:speed_multiplier() * (self.active_powers.speed and BOOST_MULTIPLIER or 1)
+    self.physics:drive("player", input_x)
+    self.physics:update(dt)
+    local support_cell = self.physics:platform_cell("player")
+    if support_cell ~= nil and support_cell ~= self.player_cell then
+      self:enter_cell(support_cell)
+    end
+    if body.row > self.rows + 3 or body.row < -3
+        or body.column < -3 or body.column > self.columns + 3 then
+      self:respawn_platform_player()
+    end
+    return
+  end
   local input_x, input_y = self:movement_input()
   if input_x ~= 0 or input_y ~= 0 then self.movement_path = nil end
   -- Small steps cannot skip scoring cells, collision events, or board boundaries.
@@ -513,7 +559,7 @@ function Game:update_player_physics(dt)
     local step = math.min(remaining, 1 / 120)
     local x, y = input_x, input_y
     local body = self.physics.bodies.player
-    body.speed_multiplier = self.active_powers.speed and BOOST_MULTIPLIER or 1
+    body.speed_multiplier = self.run:speed_multiplier() * (self.active_powers.speed and BOOST_MULTIPLIER or 1)
     if self.movement_path then
       local waypoint = self.cells[self.movement_path[1]]
       local dx, dy = waypoint.column - body.column, waypoint.row - body.row
@@ -523,8 +569,9 @@ function Game:update_player_physics(dt)
         table.remove(self.movement_path, 1)
         if #self.movement_path == 0 then self.movement_path = nil end
       else
-        x = math.abs(dx) > 0.03 and dx or 0
-        y = math.abs(dy) > 0.03 and dy or 0
+        local distance = math.sqrt(dx * dx + dy * dy)
+        local travel = math.max(distance, self.physics:speed_limit("player") * step)
+        x, y = dx / travel, dy / travel
       end
     end
     self:steer_player(x, y)
@@ -535,29 +582,12 @@ function Game:update_player_physics(dt)
   end
 end
 
-function Game:set_scoring_path(start_cell, end_cell)
-  self.scoring_path = Level.shortest_path(self.cells, start_cell, end_cell)
-  self.path_step_by_cell = {}
-  self.visited_path_cells = {}
-  self.path_score = 0
-  self.path_score_total = (#self.scoring_path - 1) * #self.scoring_path / 2
-  for index, cell_id in ipairs(self.scoring_path) do
-    self.path_step_by_cell[cell_id] = index - 1
-  end
-  local board = self.boards and self.boards[self.cells[start_cell].board_id]
-  if board and board.path_step_by_cell then
-    board.scoring_path, board.path_step_by_cell = self.scoring_path, self.path_step_by_cell
-    board.visited_path_cells = self.visited_path_cells
-    board.path_score, board.path_score_total = self.path_score, self.path_score_total
-  end
-end
-
 function Game:award_points(event, amount)
   assert(type(amount) == "number", "Point amount must be a number")
   local adjusted = self.grader:apply_ruleset(event, amount)
   if adjusted > 0 and self.active_powers.surge then adjusted = adjusted * 2 end
-  self.score = self.score + adjusted
-  self.scoreboard:add(event, adjusted)
+  adjusted = self.run:add(event, adjusted)
+  self.score = self.run.points
   self.score_events[#self.score_events + 1] = {event = event, points = adjusted, raw_points = amount}
   self:juice(adjusted, self.player_cell)
 end
@@ -566,70 +596,46 @@ function Game:apply_score_event(event)
   local amount = SCORE_EVENT_POINTS[event]
   assert(amount ~= nil, "Unknown score event: " .. tostring(event))
   if HAZARD_EVENTS[event] and self.active_powers.shield then return false end
-  local adjusted_amount = self.grader:apply_ruleset(event, amount)
-  if adjusted_amount > 0 and self.active_powers.surge then adjusted_amount = adjusted_amount * 2 end
-  self.score = self.score + adjusted_amount
-  self.scoreboard:add(event, adjusted_amount)
-  self.score_events[#self.score_events + 1] = {event = event, points = adjusted_amount, raw_points = amount}
-  self:juice(adjusted_amount, self.player_cell)
+  self:award_points(event, amount)
   return true
 end
 
 function Game:handle_contact_event(event, cell_id)
+  if self.phase ~= "playing" then return end
   if not self:apply_score_event(event) then return end
+  if event == "cheese_collected" then self.run:save_checkpoint(cell_id) end
   self:announce(event, cell_id)
   self:trigger_effect(HAZARD_EVENTS[event] and "hazard" or "collect", cell_id)
+  self:check_outcome()
 end
 
--- Shifting up increases game difficulty; JSON board dimensions stay exact.
 function Game:shift_up()
-  if self.phase ~= "playing" or self.shift_index >= #Level.SHIFTS then
-    return false
-  end
-  self.positive_shifts = self.positive_shifts + 1
-  self.scoreboard:record_shift(1, true)
-  self:apply_score_event("shift_up")
-  self:begin_level_transition(self.shift_index + 1, "Shifting up")
-  self:announce("shift_up")
+  if self.phase ~= "playing" then return false end
+  self:begin_transition("checkpoint", "Returning to cheese")
   return true
 end
 
--- Shifting down is free, but too many negative shifts ends the run back in
--- tutorial Hell.
 function Game:shift_down()
-  if self.phase ~= "playing" then
-    return false
-  end
-  self.negative_shifts = self.negative_shifts + 1
-  self.scoreboard:record_shift(-1, true)
-  if self:check_loss() then
-    return false
-  end
-  self:begin_level_transition(math.max(1, self.shift_index - 1), "Shifting down")
-  self:announce("shift_down")
-  return true
+  return self:shift_up()
 end
 
 function Game:jump()
-  if self.phase ~= "playing" or self.jump_elapsed then return false end
-  local gx, gy = self:gravity_vector()
-  local length = math.sqrt(gx * gx + gy * gy)
-  local up_x, up_y = -gx / length, -gy / length
-  -- Screen-right expressed in grid space is perpendicular to "up".
-  local right_x, right_y = screen_to_grid(1, 0, self.rotation_angle)
-  local facing = DIRECTIONS[self.facing]
-  local screen_x = grid_to_screen(facing.column, facing.row, self.rotation_angle)
-  if math.abs(screen_x) > 0.5 then self.hop_side = screen_x < 0 and -1 or 1 end
-  local side = math.sin(HOP_TILT) * self.hop_side
-  local lift = math.cos(HOP_TILT)
-  local ix = HOP_THRUST * (up_x * lift + right_x * side)
-  local iy = HOP_THRUST * (up_y * lift + right_y * side)
-  if not self.physics:hop("player", ix, iy) then return false end
+  if self.phase ~= "playing" then return false end
+  if self.config.auto_run then
+    if self.jump_elapsed then return false end
+    self.jump_elapsed = 0
+    return true
+  end
+  if self.config.platform_movement then
+    return self.physics:jump("player")
+  end
+  if self.jump_elapsed then return false end
   self.jump_elapsed = 0
   return true
 end
 
 function Game:jump_height(tile_height)
+  if self.config.platform_movement and not self.config.auto_run then return 0 end
   if not self.jump_elapsed then return 0 end
   return math.sin(math.pi * self.jump_elapsed / JUMP_DURATION) * tile_height * 0.4
 end
@@ -645,7 +651,7 @@ function Game:activate_ability()
     self:announce_text(("Ability ready in %ds"):format(math.ceil(self.ability_cooldown)))
     return false
   end
-  local ability = self.book_inventory[math.random(#self.book_inventory)]
+  local ability = self.book_inventory[maze.get_int(1, #self.book_inventory)]
   self.active_powers[ability] = POWER_DURATION
   self.ability_cooldown = ABILITY_COOLDOWN
   self:announce_text(ABILITY_NAMES[ability] .. " activated")
@@ -657,38 +663,42 @@ function Game:activate_ability()
 end
 
 function Game:check_loss()
-  local is_loss, message = self.rule_checker:check_loss(self.negative_shifts, self.score)
-  if is_loss then
+  if self.phase == "playing" and self.score <= 0 then
     self.phase = "loss"
     self.level_transition = nil
     self.resume_phase = nil
-    self.loss_message = message or "Game Over"
+    self.loss_message = "Out of points"
     self:finish_run("loss")
     return true
   end
   return false
 end
 
--- Loss outcome per the point table: shift down, zero points. Too many
--- negative shifts drop the run all the way back to tutorial Hell.
-function Game:recover_from_loss()
-  self.score = 0
-  self.negative_shifts = 0
-  self.scoreboard = Scoring.Scoreboard.new()
-  self.run_finished = false
-  self:start_level(1)
+function Game:check_outcome()
+  if self.phase ~= "playing" or self:check_loss() then return end
+  if self.run.progress >= self.run.target then
+    self:apply_score_event("win")
+    self:finish_run("win")
+    self:begin_transition("new_game", "Game won! Starting a new game")
+  end
 end
 
-function Game:begin_level_transition(target_shift, message)
+function Game:recover_from_loss()
+  if self.phase ~= "loss" then return false end
+  self:begin_transition("recover", "Returning to saved cheese")
+  return true
+end
+
+function Game:begin_transition(action, message)
+  assert(action == "checkpoint" or action == "recover" or action == "new_game", "Unknown transition action")
   local x, y = self:cell_center(self.player_cell)
   local layout = self:get_layout()
   self.level_transition = {
     elapsed = 0,
-    target_shift = Level.clamp_shift(target_shift),
-    direction = message == "Shifting down" and -1 or 1,
+    action = action,
+    direction = action == "new_game" and 1 or -1,
     origin = {x / love.graphics.getWidth(), y / layout.status_y},
     message = message,
-    grade = message == "Book collected" and self.level_grade or nil,
     switched = false,
   }
   self.phase = "transitioning"
@@ -696,14 +706,15 @@ function Game:begin_level_transition(target_shift, message)
   self.mouse_drag = nil
   self.touches = {}
   local body = self.physics.bodies.player
-  body.ax, body.ay, body.vx, body.vy = 0, 0, 0, 0
+  body.input_x, body.input_y, body.vx, body.vy = 0, 0, 0, 0
 end
 
 function Game:update_level_transition(dt)
   local transition = self.level_transition
   transition.elapsed = math.min(LEVEL_TRANSITION_DURATION, transition.elapsed + dt)
   if not transition.switched and transition.elapsed >= LEVEL_TRANSITION_DURATION / 2 then
-    self:start_level(transition.target_shift)
+    if transition.action == "new_game" then self:start_game()
+    else self:teleport_to_checkpoint(transition.action == "recover") end
     transition.switched = true
     self.level_transition = transition
     self.phase = "transitioning"
@@ -714,48 +725,45 @@ function Game:update_level_transition(dt)
   end
 end
 
--- Completing the group advances difficulty; the final difficulty regenerates.
-function Game:advance_level()
-  if self.phase ~= "playing" or not self.book_collected
-      or (self.maze_configs and not self.group_complete) then return false end
-  local target = math.min(#Level.SHIFTS, self.shift_index + 1)
-  if target > self.shift_index then
-    self.positive_shifts = self.positive_shifts + 1
-    self.scoreboard:record_shift(1, false)
-    self:apply_score_event("shift_up")
-  end
-  self:begin_level_transition(target, "Book collected")
-  return true
-end
-
--- README grading formula:
--- (total positive shifts * (total positive shifts + 1)) / (2 * total negative shifts)
---   + collected books ^^ remaining points.
--- A zero negative-shift count means pure positive progression, so the shift
--- term stays undivided instead of dividing by zero.
-function Game:compute_level_grade()
-  local p, n = self.positive_shifts, self.negative_shifts
-  local shift_term = p * (p + 1)
-  if n > 0 then
-    shift_term = shift_term / (2 * n)
+function Game:teleport_to_checkpoint(restore_points)
+  local id = restore_points and self.run:restore() or (self.run.checkpoint and self.run.checkpoint.cell or 0)
+  self.score = self.run.points
+  self.player_cell = id
+  local cell = self.cells[id]
+  self:select_board(cell.board_id)
+  if self.config.auto_run then
+    self:set_auto_route_cell(id)
+  elseif self.config.platform_movement then
+    self.physics:place_on_platform("player", cell)
   else
-    shift_term = shift_term / 2
+    self.physics:spawn("player", cell.row, cell.column, 32)
   end
-  local book_term = self.books_collected ^ math.max(0, self.score)
-  local grade = shift_term + book_term
-  if grade ~= grade or grade >= 1e12 then
-    return "LEGENDARY"
-  end
-  return string.format("%.1f", grade)
+  self.guide:spawn_mouse(self.boards[cell.board_id], self.entities, id)
+  self.jump_elapsed, self.last_tap_time = nil, nil
+  self.mouse_drag, self.movement_path, self.touches = nil, nil, {}
+  if restore_points then self.run_finished = false end
+  self:update_camera()
 end
 
--- Best attainable points for the current group under the active grader:
--- every path step, every book, and the win bonus.
-function Game:level_par()
-  local path_total = 0
-  for _, board in ipairs(self.boards) do path_total = path_total + board.path_score_total end
-  return path_total * self.grader.ruleset.bonus_multiplier
-    + SCORE_EVENT_POINTS.book_collected * #self.boards + SCORE_EVENT_POINTS.win
+function Game:set_auto_route_cell(cell_id)
+  self.auto_route_index = self.guide:nearest_route_index(cell_id)
+  self.auto_route_fraction = 0
+  local id = self.guide.route[self.auto_route_index]
+  local cell = self.cells[id]
+  self.player_cell = id
+  self:select_board(cell.board_id)
+  local body = self.physics.bodies.player
+  body.row, body.column, body.vx, body.vy = cell.row, cell.column, 0, 0
+end
+
+function Game:respawn_platform_player()
+  local id = self.run.checkpoint and self.run.checkpoint.cell or self.boards[1].start_cell
+  local cell = self.cells[id]
+  self.player_cell = id
+  self:select_board(cell.board_id)
+  self.physics:place_on_platform("player", cell)
+  self.movement_path = nil
+  self:update_camera()
 end
 
 -- A corrupt or unreadable history disables saving so it is never overwritten.
@@ -775,7 +783,10 @@ end
 function Game:finish_run(outcome)
   if self.run_finished then return self.last_run end
   self.run_finished = true
-  self.last_run = self.scoreboard:summary(outcome, os.time())
+  self.last_run = self.run:summary(outcome, self.seed)
+  self.session_totals.games_won = self.session_totals.games_won + (outcome == "win" and 1 or 0)
+  self.session_totals.levels_played = self.session_totals.levels_played + self.last_run.levels_played_delta
+  self.run.reported_levels = self.run.levels_played
   if self.score_history then
     self.last_run_is_best = Scoring.record_run(self.score_history, self.last_run)
     local ok, err = Scoring.save(self.score_history, self.config.scores, Game.scores_filesystem)
@@ -789,7 +800,7 @@ end
 
 -- Save an unfinished run when the window closes, if it scored anything.
 function Game:quit()
-  if not self.run_finished and not self.scoreboard:is_empty() then
+  if not self.run_finished and self.run.levels_played > 0 then
     self:finish_run("quit")
   end
 end
@@ -799,14 +810,13 @@ function Game:enter_cell(cell_id)
   if not self.cells[cell_id] then return end
   self:select_board(self.cells[cell_id].board_id)
   self.player_cell = cell_id
+  self.run:visit_board(self.active_board)
   self.frame = (self.frame + 1) % 3
   self:update_player_quad()
 
-  local path_step = self.path_step_by_cell[cell_id]
-  if path_step and path_step > 0 and not self.visited_path_cells[cell_id] then
-    self.visited_path_cells[cell_id] = true
-    self.path_score = self.path_score + path_step
-    self.boards[self.active_board].path_score = self.path_score
+  local path_step = self.guide:visit(cell_id)
+  self:select_board(self.active_board)
+  if path_step > 0 then
     self:award_points("path_step", path_step)
     self:announce("path_step", cell_id)
     self:trigger_effect("path_step", cell_id)
@@ -816,14 +826,10 @@ function Game:enter_cell(cell_id)
     self:handle_contact_event(event, cell_id)
   end
 
-  if self:check_loss() then
-    return
-  end
-
-  if cell_id == self.goal_cell and not self.book_collected then
-    self.book_collected = true
-    self.boards[self.active_board].book_collected = true
-    self.group_books_collected = self.group_books_collected + 1
+  if self.phase ~= "playing" then return end
+  local board = self.boards[self.active_board]
+  if cell_id == board.book_cell and not board.book_collected then
+    board.book_collected = true
     self.books_collected = self.books_collected + 1
     local def = self.boards[self.active_board].book_def or self.book_defs[1]
     self.book_inventory[#self.book_inventory + 1] = def.ability
@@ -833,22 +839,16 @@ function Game:enter_cell(cell_id)
     self:trigger_effect("collect", cell_id)
   end
 
-  local is_win = self.rule_checker:check_win(self.group_books_collected == #self.boards)
-  if is_win then
-    self.group_complete = true
-    self:apply_score_event("win")
-    self.scoreboard:complete_level(self:level_par(), self.shift_index)
-    self.level_grade = self:compute_level_grade()
-    self:advance_level()
-  end
+  if self.guide:catch(cell_id, self.entities) then self:handle_contact_event("mouse_found", cell_id) end
+  self:check_outcome()
 end
 
 function Game:open_menu()
-  if self.phase ~= "playing" and self.phase ~= "transitioning" then return end
+  if self.phase ~= "playing" and self.phase ~= "transitioning" and self.phase ~= "loss" then return end
   self.resume_phase = self.phase
   self.movement_path = nil
   local body = self.physics.bodies.player
-  body.ax, body.ay = 0, 0
+  body.input_x, body.input_y, body.vx, body.vy = 0, 0, 0, 0
   self.phase = "paused"
   self.about_open = false
   self.menu_selection = 1
@@ -859,6 +859,7 @@ function Game:resume_game()
   self.phase = self.resume_phase or "playing"
   self.resume_phase = nil
   self.about_open = false
+  if self.phase == "loss" then self:recover_from_loss() end
 end
 
 function Game:set_grader(grader_key)
@@ -952,6 +953,10 @@ function Game:trigger_effect(effect_type, cell_id)
 end
 
 function Game:keypressed(key)
+  if self.phase == "loss" then
+    if key == "escape" then self:open_menu() else self:recover_from_loss() end
+    return
+  end
   if key == "escape" or key == "lctrl" or key == "rctrl" then
     if self.phase == "playing" or self.phase == "transitioning" then
       self:open_menu()
@@ -966,7 +971,7 @@ function Game:keypressed(key)
       left = "left", a = "left", right = "right", d = "right",
     }
     if directions[key] then
-      self:move(directions[key])
+      self.movement_path = nil
     elseif key == "rshift" then
       self:shift_up()
     elseif key == "lshift" then
@@ -982,37 +987,16 @@ function Game:keypressed(key)
     end
     return
   end
-  if self.phase == "loss" and (key == "return" or key == "space") then
-    self:recover_from_loss()
-    return
-  end
-  if self.phase ~= "paused" then return end
-  local option_count = 4
-  if key == "up" then
-    self.menu_selection = (self.menu_selection - 2) % option_count + 1
-  elseif key == "down" then
-    self.menu_selection = self.menu_selection % option_count + 1
-  elseif key == "return" or key == "space" then
-    if self.about_open then
-      self.about_open = false
-    elseif self.menu_selection == 1 then
-      self:resume_game()
-    elseif self.menu_selection == 2 then
-      self:set_grader(Grader.next_key(self.grader.key))
-    elseif self.menu_selection == 3 then
-      self.about_open = true
-    else
-      love.event.quit()
-    end
-  end
+  UI.keypressed(self, key)
 end
 
 function Game:gamepadpressed(button)
+  if self.phase == "loss" then self:recover_from_loss(); return end
   if button == "start" then
     if self.phase == "paused" then self:resume_game()
     else self:open_menu() end
-  elseif button == "dpleft" then self:move("left")
-  elseif button == "dpright" then self:move("right")
+  elseif button == "dpleft" then self:keypressed("left")
+  elseif button == "dpright" then self:keypressed("right")
   elseif button == "dpup" then self:keypressed("up")
   elseif button == "dpdown" then self:keypressed("down")
   elseif button == "y" then self:shift_up()
@@ -1027,14 +1011,15 @@ function Game:gamepadpressed(button)
 end
 
 function Game:gamepadaxis(axis, value)
+  if self.phase == "loss" and math.abs(value) >= 0.7 then self:recover_from_loss(); return end
   if self.phase ~= "playing" or math.abs(value) < 0.7 then
     return
   end
-  if axis == "leftx" then self:move(value < 0 and "left" or "right")
-  elseif axis == "lefty" then self:move(value < 0 and "up" or "down") end
+  if axis == "leftx" or axis == "lefty" then self.movement_path = nil end
 end
 
-function Game:wheelmoved(_, dy)
+function Game:wheelmoved(dx, dy)
+  if self.phase == "loss" and (dx ~= 0 or dy ~= 0) then self:recover_from_loss(); return end
   if dy > 0 then
     self:shift_up()
   elseif dy < 0 then
@@ -1043,6 +1028,8 @@ function Game:wheelmoved(_, dy)
 end
 
 function Game:mousepressed(x, y, button)
+  if self.phase == "loss" then self:recover_from_loss(); return end
+  if self.phase == "paused" and button == 1 then UI.mousepressed(self, x, y); return end
   if self.phase ~= "playing" then
     return
   end
@@ -1072,6 +1059,7 @@ function Game:mousepressed(x, y, button)
 end
 
 function Game:mousemoved(x, y)
+  if self.phase == "loss" then self:recover_from_loss(); return end
   if not self.mouse_drag or self.phase ~= "playing" or not love.mouse.isDown(1) then
     return
   end
@@ -1097,6 +1085,7 @@ function Game:mousereleased(button)
 end
 
 function Game:touchpressed(id, x, y)
+  if self.phase == "loss" then self:recover_from_loss(); return end
   for _, touch in pairs(self.touches) do touch.multitouch = true end
   self.touches[id] = {
     start_x = x, start_y = y, x = x, y = y,
@@ -1125,7 +1114,7 @@ function Game:touchmoved(id, x, y)
     self.touches = {}
     return
   end
-  -- 3-finger horizontal swipe shifts difficulty (right = up, left = down).
+  -- Either horizontal direction returns to the last cheese.
   if count >= 3 then
     local average = horizontal_sum / count
     if average >= 48 then
@@ -1168,7 +1157,7 @@ function Game:touchreleased(id)
   end
   if duration <= 1 then
     if self.phase ~= "playing" then
-      self:keypressed("return")
+      if self.phase == "paused" then UI.mousepressed(self, touch.x, touch.y) end
       return
     end
     if self.last_tap_time and now - self.last_tap_time <= 0.5 then
@@ -1184,12 +1173,16 @@ function Game:get_layout()
   local width, height = love.graphics.getDimensions()
   local status_height = math.max(height * 0.12, self.font:getHeight() + 58)
   local area_height = height - status_height
-  local tile_size = self.maze_configs and 32 or math.min(width / self.columns, area_height / self.rows)
+  local padding = self.config.platform_movement and 2 or 0
+  local tile_size = self.maze_configs and 32
+    or math.min(width / (self.columns + padding), area_height / (self.rows + padding))
   local grid_width, grid_height = tile_size * self.columns, tile_size * self.rows
   return {
-    x = self.maze_configs and (math.max(0, (width - grid_width) / 2) - self.camera.x)
+    x = self.maze_configs and (math.max(self.config.platform_movement and tile_size or 0,
+        (width - grid_width) / 2) - self.camera.x)
       or (width - grid_width) / 2,
-    y = self.maze_configs and (math.max(0, (area_height - grid_height) / 2) - self.camera.y)
+    y = self.maze_configs and ((self.config.platform_movement and tile_size
+        or math.max(0, (area_height - grid_height) / 2)) - self.camera.y)
       or (area_height - grid_height) / 2,
     tile_width = tile_size,
     tile_height = tile_size,
@@ -1244,8 +1237,10 @@ function Game:draw_tiles(layout)
       color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
     batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
 
-    if self.boards[cell.board_id].visited_path_cells[id] then
-      batch:setColor(1, 1, 0, 0.3)
+    local board = self.boards[cell.board_id]
+    local yellow_path = self.guide and self.guide.platform_cells or board.path_step_by_cell
+    if yellow_path[id] ~= nil or (self.guide.route_cells and self.guide.route_cells[id]) then
+      batch:setColor(1, 1, 0, board.visited_path_cells[id] and 0.5 or 0.12)
       batch:add(x, y, 0, layout.tile_width - gap, layout.tile_height - gap)
     end
   end
@@ -1258,8 +1253,8 @@ function Game:draw_books(layout)
   batch:clear()
   local time = love.timer.getTime()
   for _, board in ipairs(self.boards) do
-    if not board.book_collected and layout.visible_cells[board.goal_cell] then
-      local goal = self.cells[board.goal_cell]
+    if not board.book_collected and board.book_cell and layout.visible_cells[board.book_cell] then
+      local goal = self.cells[board.book_cell]
       local goal_x = layout.x + (goal.column - 1) * layout.tile_width
       local goal_y = layout.y + (goal.row - 1) * layout.tile_height
       local bob = math.sin(time * 3 + board.id) * layout.tile_height * 0.05
@@ -1293,20 +1288,31 @@ function Game:draw()
     local player = self.cells[self.player_cell]
     local player_x = layout.x + (player.column - 1) * layout.tile_width
     local player_y = layout.y + (player.row - 1) * layout.tile_height
-    local offset_x, offset_y = self.physics:offset("player", layout.tile_width, layout.tile_height)
+    local offset_x, offset_y
+    if self.config.platform_movement then
+      local body = self.physics.bodies.player
+      offset_x = (body.column - player.column) * layout.tile_width
+      offset_y = (body.row - player.row) * layout.tile_height
+    else
+      offset_x, offset_y = self.physics:offset("player", layout.tile_width, layout.tile_height)
+    end
     
     local player_size = layout.tile_width * 0.65
     local _, _, frame_width, frame_height = self.player_quad:getViewport()
-    local jump_height = self:jump_height(layout.tile_height)
+    local jump_x, jump_y = screen_to_grid(0, -self:jump_height(layout.tile_height), self.rotation_angle)
     self.effects:draw_aura(
-      player_x + offset_x + layout.tile_width / 2,
-      player_y + offset_y + layout.tile_height / 2 - jump_height,
+      player_x + offset_x + layout.tile_width / 2 + jump_x,
+      player_y + offset_y + layout.tile_height / 2 + jump_y,
       math.min(layout.tile_width, layout.tile_height))
     love.graphics.setColor(1, 1, 1)
     love.graphics.draw(self.player_image, self.player_quad,
-      player_x + offset_x + (layout.tile_width - player_size) / 2,
-      player_y + offset_y + (layout.tile_height - player_size) / 2 - jump_height,
+      player_x + offset_x + (layout.tile_width - player_size) / 2 + jump_x,
+      player_y + offset_y + (layout.tile_height - player_size) / 2 + jump_y,
       0, player_size / frame_width, player_size / frame_height)
+    self.effects:draw_fire_swarm(
+      player_x + offset_x + layout.tile_width / 2 + jump_x,
+      player_y + offset_y + layout.tile_height / 2 + jump_y,
+      math.min(layout.tile_width, layout.tile_height))
 
     -- Draw effects (particles and floating text).
     self.effects:draw()
@@ -1327,100 +1333,7 @@ function Game:draw()
     render_fn()
   end
 
-  -- Draw status bar.
-  love.graphics.setColor(0.08, 0.08, 0.1, 1)
-  love.graphics.rectangle("fill", 0, layout.status_y, love.graphics.getWidth(), layout.status_height)
-  local grader_name = self.grader.ruleset.name
-  local active = {}
-  for name, remaining in pairs(self.active_powers) do
-    active[#active + 1] = ("%s %ds"):format(ABILITY_NAMES[name], math.ceil(remaining))
-  end
-  table.sort(active)
-  local power = #active > 0 and table.concat(active, ", ") or ("none (%d books)"):format(#self.book_inventory)
-  local ready = self.ability_cooldown > 0 and ("%ds cooldown"):format(math.ceil(self.ability_cooldown)) or "ready"
-  local status_lines = {
-    {offset = 8, text = ("%s (%dx%d) | Score %d | Path %d/%d | Shifts +%d/-%d | Books %d")
-      :format(self.level.name, self.rows, self.columns, self.score, self.path_score,
-        self.path_score_total, self.positive_shifts, self.negative_shifts, self.books_collected)},
-    {offset = 30, text = ("Grader: %s (predicts %d) | Jump: Space/A | Ability B: %s (%s)")
-      :format(grader_name, self.predicted_score or 0, power, ready)},
-    {offset = 50, text = self:get_status_text()},
-  }
-  for index, line in ipairs(status_lines) do
-    if index == 3 then
-      love.graphics.setColor(self.level_transition and {1, 0.85, 0.35, 1} or {0.55, 0.9, 1, 1})
-    else
-      love.graphics.setColor(1, 1, 1, 1)
-    end
-    local width = math.max(1, love.graphics.getWidth() - 24)
-    local scale = math.min(1, width / math.max(1, self.font:getWidth(line.text)))
-    love.graphics.printf(line.text, 12, layout.status_y + line.offset,
-      width / scale, "left", 0, scale, scale)
-  end
-
-  if self.phase == "paused" then
-    self:draw_menu()
-  elseif self.phase == "loss" then
-    local message = self.loss_message or "Game Over. Press Enter to open the menu."
-    if self.last_run then
-      message = message .. "\n" .. Scoring.format_run(self.last_run)
-        .. (self.last_run_is_best and "\nNew best score!" or "")
-    end
-    self:draw_overlay(message)
-  end
-
-end
-
-function Game:get_status_text()
-  if self.phase == "paused" then
-    return self.resume_phase == "transitioning" and "Paused - level transition on hold" or "Paused"
-  elseif self.phase == "transitioning" then
-    local transition = self.level_transition
-    local target = Level.SHIFTS[transition.target_shift]
-    return ("%s - %s (%dx%d)%s"):format(transition.message, target.name,
-      self.maze_configs and self.rows or target.rows, self.maze_configs and self.columns or target.columns,
-      transition.grade and " | Grade: " .. transition.grade or "")
-  elseif self.phase == "loss" then
-    return "Game over - " .. (self.loss_message or "Return to Tutorial Hell")
-  end
-  local board = self.boards[self.active_board]
-  return ("Playing - board %d/%d (%dx%d) | Books this game %d/%d - collect all books to advance")
-    :format(self.active_board, #self.boards, board.rows, board.columns,
-      self.group_books_collected, #self.boards)
-end
-
-function Game:draw_overlay(message)
-  local width, height = love.graphics.getWidth(), self:get_layout().status_y
-  love.graphics.setColor(0, 0, 0, 0.75)
-  love.graphics.rectangle("fill", 0, 0, width, height)
-  love.graphics.setColor(1, 1, 1)
-  local text_width, y = width * 0.7, height * 0.42
-  local font = love.graphics.getFont()
-  local _, wrapped = font:getWrap(message, text_width)
-  love.graphics.printf(message, width * 0.15, y, text_width, "center")
-  love.graphics.printf("Press Enter or A button to continue", width * 0.15,
-    math.max(height * 0.50, y + (#wrapped + 1) * font:getHeight()), text_width, "center")
-end
-
-function Game:draw_menu()
-  local width, height = love.graphics.getWidth(), self:get_layout().status_y
-  love.graphics.setColor(0, 0, 0, 0.8)
-  love.graphics.rectangle("fill", 0, 0, width, height)
-  love.graphics.setColor(1, 1, 1)
-  love.graphics.printf("Shift Happens", 0, height * 0.2, width, "center")
-  if self.about_open then
-    love.graphics.printf(table.concat(self.config.about_details, "\n"), width * 0.15, height * 0.35, width * 0.7, "center")
-    love.graphics.printf("Enter / A: back     Esc / Start: resume", 0, height * 0.75, width, "center")
-    return
-  end
-
-  local options = {"Continue", "Grader: " .. self.grader.ruleset.name, "About / Rules", "Exit"}
-  for index, option in ipairs(options) do
-    local prefix = index == self.menu_selection and "> " or "  "
-    love.graphics.printf(prefix .. option, 0, height * (0.4 + (index - 1) * 0.08), width, "center")
-  end
-  love.graphics.printf("Arrow keys / D-pad: select     Enter / A: choose     Esc / Start: resume", 0, height * 0.75, width, "center")
-  love.graphics.printf("Shift L/R or wheel: shift difficulty     Space / A: hop     Q / E: rotate level     B: book powers", 0, height * 0.80, width, "center")
+  UI.draw(self, layout, ABILITY_NAMES)
 end
 
 return Game

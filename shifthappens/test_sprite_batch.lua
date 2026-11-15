@@ -12,7 +12,8 @@ return function(suite, game)
     fixture.colors[id + 1] = {0.15, id / 30, 0.7}
     fixture.target_colors[id + 1] = {0.8, 0.4, id / 30}
     fixture.boards[id + 1] = {
-      id = id + 1, goal_cell = id, visited_path_cells = {[id] = id % 2 == 0},
+      id = id + 1, book_cell = id, visited_path_cells = {[id] = id % 2 == 0},
+      path_step_by_cell = {[id] = 1},
       book_def = game.book_defs[id % #game.book_defs + 1],
     }
   end
@@ -25,16 +26,16 @@ return function(suite, game)
       love.graphics.setColor(color[1] + (target[1] - color[1]) * t,
         color[2] + (target[2] - color[2]) * t, color[3] + (target[3] - color[3]) * t, 0.92)
       love.graphics.rectangle("fill", x, y, viewport.tile_width - viewport.tile_gap, viewport.tile_height - viewport.tile_gap)
-      if source.boards[cell.board_id].visited_path_cells[id] then
-        love.graphics.setColor(1, 1, 0, 0.3)
+      if source.boards[cell.board_id].path_step_by_cell[id] ~= nil then
+        love.graphics.setColor(1, 1, 0, source.boards[cell.board_id].visited_path_cells[id] and 0.5 or 0.12)
         love.graphics.rectangle("fill", x, y, viewport.tile_width - viewport.tile_gap, viewport.tile_height - viewport.tile_gap)
       end
     end
   end
   local function reference_books()
     for _, board in ipairs(fixture.boards) do
-      if not board.book_collected and layout.visible_cells[board.goal_cell] then
-        local cell = fixture.cells[board.goal_cell]
+      if not board.book_collected and layout.visible_cells[board.book_cell] then
+        local cell = fixture.cells[board.book_cell]
         local bob = math.sin(love.timer.getTime() * 3 + board.id) * layout.tile_height * 0.05
         love.graphics.setColor(1, 1, 1, 1)
         love.graphics.draw(game.book_image, board.book_def.quad,
@@ -78,7 +79,7 @@ return function(suite, game)
       -- SpriteBatch stores per-sprite tint as normalized bytes.
       suite:assert_true(max_difference(reference, batched) <= 2 / 255,
         ("Batched tiles preserve pixels, overlays, fractional scrolling, gap %d and color blend %.2f"):format(gap, transition))
-      suite:assert_equal(tile_batch:getCount(), 36, "Tile batch retains interleaved visited overlays")
+      suite:assert_equal(tile_batch:getCount(), 48, "Tile batch retains lit and unlit yellow path overlays")
     end
   end
   local original_time = love.timer.getTime
@@ -106,7 +107,7 @@ return function(suite, game)
     local visible, overlays = 0, 0
     for id, cell in pairs(viewport.visible_cells) do
       visible = visible + 1
-      if game.boards[cell.board_id].visited_path_cells[id] then overlays = overlays + 1 end
+      if game.boards[cell.board_id].path_step_by_cell[id] ~= nil then overlays = overlays + 1 end
     end
     local output = love.graphics.newCanvas(size[1], size[2])
     love.graphics.push("all")

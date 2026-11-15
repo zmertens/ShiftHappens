@@ -1,8 +1,10 @@
 -- Entity management: spawning, per-tick movement, colored path trails, and
 -- player collision events. Each entity type keeps a distinct hue so its path
 -- stays recognizable on the board (see README "Game Logic and Scoring").
+local maze = require("maze")
 local Entities = {}
 Entities.__index = Entities
+local ENTITY_TYPES = {"snake"}
 
 local DEFS = {
   cheese = {
@@ -15,13 +17,8 @@ local DEFS = {
     color = {0.85, 0.85, 0.9},
     enter_event = "mouse_found", consumed_on_enter = true,
   },
-  fire = {
-    mobile = true, trail = true, mark = "F",
-    color = {1.0, 0.4, 0.1},
-    enter_event = "fire", trail_event = "fire", consumed_on_enter = false,
-  },
   snake = {
-    mobile = true, trail = false, mark = "S",
+    mobile = true, move_every = 3, trail = false, mark = "S",
     color = {0.25, 0.9, 0.35},
     enter_event = "snake_constricts", consumed_on_enter = false,
   },
@@ -73,21 +70,10 @@ function Entities.new(cells, rows, columns, sprites)
   self.columns = columns
   self.list = {}
   self.move_timer = 0
+  self.move_tick = 0
   self.move_interval = 1.0
   self.sprites = sprites or {}
   self.animation_elapsed = 0
-  local fire = self.sprites.fire
-  if fire then
-    local system = love.graphics.newParticleSystem(fire.image, 2)
-    system:setQuads(unpack(fire.quads[1]))
-    system:setOffset(fire.tile_size / 2, fire.tile_size / 2)
-    system:setParticleLifetime(9 / 12)
-    system:setEmissionRate(12 / 9)
-    system:setSizes(1)
-    system:setColors(1, 1, 1, 1)
-    system:emit(1)
-    self.fire_system = system
-  end
   return self
 end
 
@@ -97,18 +83,16 @@ function Entities.spawn_plan(rows, columns, reserved, difficulty)
   reserved = reserved or {}
   local cell_count = rows * columns
   local counts = {
-    cheese = 1,
-    mouse = 1,
-    fire = math.max(1, math.floor(cell_count / 40 * (difficulty or 1))),
-    snake = math.max(1, math.floor(cell_count / 50 * (difficulty or 1))),
+    snake = math.max(1, math.floor(cell_count / 250 * (difficulty or 1))),
   }
 
   local occupied = {}
   local plan = {}
-  for entity_type, count in pairs(counts) do
+  for _, entity_type in ipairs(ENTITY_TYPES) do
+    local count = counts[entity_type]
     for _ = 1, count do
       for _ = 1, 64 do
-        local cell = math.random(0, cell_count - 1)
+        local cell = maze.get_int(0, cell_count - 1)
         if not reserved[cell] and not occupied[cell] then
           occupied[cell] = true
           plan[#plan + 1] = {type = entity_type, cell = cell}
@@ -162,15 +146,14 @@ end
 local function pick_next_cell(self, entity, player_cell)
   local current = self.cells[entity.cell]
   local neighbors = {}
-  for _, link in pairs(current.links) do
-    neighbors[#neighbors + 1] = link
-  end
+  for _, link in pairs(current.links) do neighbors[#neighbors + 1] = link end
+  table.sort(neighbors)
   if #neighbors == 0 then
     return nil
   end
 
   -- Snakes hunt: bias moves toward the player so keeping distance matters.
-  if entity.type == "snake" and player_cell and math.random() < 0.6 then
+  if entity.type == "snake" and player_cell and maze.get_float(0, 1) < 0.6 then
     local best, best_distance = nil, math.huge
     for _, neighbor in ipairs(neighbors) do
       local distance = manhattan(self.cells, neighbor, player_cell)
@@ -180,7 +163,7 @@ local function pick_next_cell(self, entity, player_cell)
     end
     return best
   end
-  return neighbors[math.random(#neighbors)]
+  return neighbors[maze.get_int(1, #neighbors)]
 end
 
 -- Advance mobile entities once per interval. Returns events caused by an
@@ -188,15 +171,16 @@ end
 function Entities:update(dt, player_cell)
   local events = {}
   self.animation_elapsed = self.animation_elapsed + dt
-  if self.fire_system then self.fire_system:update(dt) end
   self.move_timer = self.move_timer + dt
   if self.move_timer < self.move_interval then
     return events
   end
   self.move_timer = self.move_timer - self.move_interval
+  self.move_tick = self.move_tick + 1
 
   for _, entity in ipairs(self.list) do
-    if entity.def.mobile then
+    if entity.def.mobile and not entity.guide
+        and self.move_tick % (entity.def.move_every or 1) == 0 then
       local next_cell = pick_next_cell(self, entity, player_cell)
       if next_cell then
         local current, next_position = self.cells[entity.cell], self.cells[next_cell]
@@ -218,20 +202,16 @@ function Entities:update(dt, player_cell)
   return events
 end
 
--- Collect events for the player stepping into a cell: direct contact first,
--- then any uncrossed fire trails.
+-- Collect events for the player stepping into an occupied cell.
 function Entities:player_entered(cell_id)
   local events = {}
   local consumed = {}
   for _, entity in ipairs(self.list) do
-    if entity.cell == cell_id then
+    if entity.cell == cell_id and not entity.guide then
       events[#events + 1] = entity.def.enter_event
       if entity.def.consumed_on_enter then
         consumed[#consumed + 1] = entity
       end
-    elseif entity.trail and entity.trail[cell_id] and not entity.trail_consumed[cell_id] then
-      entity.trail_consumed[cell_id] = true
-      events[#events + 1] = entity.def.trail_event
     end
   end
   for _, entity in ipairs(consumed) do
@@ -253,12 +233,6 @@ function Entities:draw(layout)
             layout.x + (cell.column - 1) * layout.tile_width,
             layout.y + (cell.row - 1) * layout.tile_height,
             layout.tile_width - (layout.tile_gap or 0), layout.tile_height - (layout.tile_gap or 0))
-          if entity.type == "fire" and self.fire_system then
-            self:draw_fire(layout,
-              layout.x + (cell.column - 0.5) * layout.tile_width,
-              layout.y + (cell.row - 0.5) * layout.tile_height, true)
-            love.graphics.setColor(color[1], color[2], color[3], 0.25)
-          end
         end
       end
     end
@@ -268,12 +242,10 @@ function Entities:draw(layout)
     local cell = self.cells[entity.cell]
     if cell and (not layout.visible_cells or layout.visible_cells[entity.cell]) then
       local color = entity.def.color
-      local x = layout.x + (cell.column - 0.5) * layout.tile_width
-      local y = layout.y + (cell.row - 0.5) * layout.tile_height
+      local x = layout.x + ((entity.column or cell.column) - 0.5) * layout.tile_width
+      local y = layout.y + ((entity.row or cell.row) - 0.5) * layout.tile_height
       local sprite = self.sprites[entity.type]
-      if entity.type == "fire" and self.fire_system then
-        self:draw_fire(layout, x, y, false)
-      elseif sprite then
+      if sprite then
         local row = entity.type == "mouse" and FACING_ROWS[entity.facing] or 1
         local frame = math.floor(self.animation_elapsed / FRAME_INTERVAL) % sprite.frames + 1
         local scale = math.min(layout.tile_width, layout.tile_height) / sprite.tile_size
@@ -291,13 +263,6 @@ function Entities:draw(layout)
     end
   end
   love.graphics.setColor(1, 1, 1, 1)
-end
-
-function Entities:draw_fire(layout, x, y, trail)
-  local scale = math.min(layout.tile_width, layout.tile_height) / self.sprites.fire.tile_size
-  if trail then scale = scale * 0.55 end
-  love.graphics.setColor(1, 1, 1, trail and 0.45 or 1)
-  love.graphics.draw(self.fire_system, x, y, 0, scale, scale)
 end
 
 return Entities

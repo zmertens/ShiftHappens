@@ -3,6 +3,7 @@ return function(suite, new_game)
   local config = json.decode(assert(love.filesystem.read("init.json")))
   config.maze_file = "test_large_mazes.json"
   local game = new_game(config)
+  game:resume_game()
   suite:assert_equal(#game.boards, 4, "Large maze_file loads all four boards")
   suite:assert_equal(game.rows, 200, "Large world reports 200 rows without DLL truncation")
   suite:assert_equal(game.columns, 234, "Large world reports its complete 234-column strip")
@@ -67,7 +68,7 @@ return function(suite, new_game)
     local expected_sprites = 0
     for id, cell in pairs(visible) do
       expected_sprites = expected_sprites + 1
-      if game.boards[cell.board_id].visited_path_cells[id] then expected_sprites = expected_sprites + 1 end
+      if game.boards[cell.board_id].path_step_by_cell[id] ~= nil then expected_sprites = expected_sprites + 1 end
     end
     suite:assert_equal(game.tile_batch:getCount(), expected_sprites, "GPU tile batch culls offscreen board cells " .. index)
     suite:assert_true(visible[game.player_cell] ~= nil, "Player remains visible on board " .. index)
@@ -75,7 +76,7 @@ return function(suite, new_game)
   end
   require("test_sprite_batch")(suite, game)
   local tile_batch, book_batch = game.tile_batch, game.book_batch
-  game:begin_level_transition(4, "Shifting up")
+  game:begin_transition("new_game", "Game won")
   game:update(0.6)
   love.graphics.push("all")
   love.graphics.setCanvas(canvas)

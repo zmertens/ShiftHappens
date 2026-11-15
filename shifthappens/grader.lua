@@ -16,7 +16,6 @@ Grader.ORDER = {"classic", "fan", "player"}
 -- that path (see README "Game Logic and Scoring").
 local MARK_EVENTS = {
   S = {event = "snake_constricts", points = -25, hazard = true},
-  F = {event = "fire", points = -5, hazard = true},
   C = {event = "cheese_collected", points = 25, hazard = false},
   M = {event = "mouse_found", points = 10, hazard = false},
   ["$"] = {event = "win", points = 500, hazard = false},
@@ -110,7 +109,7 @@ function Grader:record_event(event_type, raw_points, multiplier)
   return adjusted_points
 end
 
-local HAZARD_EVENTS = {fire = true, snake_bite = true, snake_constricts = true}
+local HAZARD_EVENTS = {snake_bite = true, snake_constricts = true}
 
 function Grader:apply_ruleset(event_type, raw_points)
   local multiplier = 1

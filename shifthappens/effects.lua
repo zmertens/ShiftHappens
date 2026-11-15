@@ -5,6 +5,8 @@ Effects.__index = Effects
 local AURA_FRAME_SIZE = 192
 local AURA_LIFETIME = 30 / 24
 local AURA_BOOK_CAP = 10
+local FIRE_BASE_RATE = 2
+local FIRE_MAX_RATE = 28
 
 local EVENT_COMMENTS = {
   snake_bite = {"that's a nope rope,", "snaek!"},
@@ -17,7 +19,7 @@ local EVENT_COMMENTS = {
   path_step = {"keep going!"},
 }
 
-function Effects.new(particle_images)
+function Effects.new(particle_images, fire_sprite)
   local self = setmetatable({}, Effects)
   self.images = particle_images or {}
   self.systems = {}
@@ -52,6 +54,21 @@ function Effects.new(particle_images)
       end
     end
   end
+  if fire_sprite then
+    local fire = love.graphics.newParticleSystem(fire_sprite.image, 64)
+    fire:setQuads(unpack(fire_sprite.quads[1]))
+    fire:setOffset(fire_sprite.tile_size / 2, fire_sprite.tile_size / 2)
+    fire:setParticleLifetime(0.35, 0.9)
+    fire:setEmissionArea("normal", 9, 6)
+    fire:setDirection(-math.pi / 2)
+    fire:setSpread(math.pi * 2)
+    fire:setSpeed(6, 24)
+    fire:setLinearDamping(1, 3)
+    fire:setSizes(0.12, 0.2, 0.05)
+    self.fire_swarm = fire
+    self:set_fire_points(0, 1)
+    fire:emit(1)
+  end
   return self
 end
 
@@ -61,6 +78,14 @@ function Effects:set_aura_books(books)
   self.aura:setEmissionRate(0.8 + 3.2 * intensity)
   local alpha = 0.12 + 0.43 * intensity
   self.aura:setColors(1, 1, 1, alpha, 1, 1, 1, alpha, 1, 1, 1, 0)
+end
+
+function Effects:set_fire_points(points, target)
+  if not self.fire_swarm then return end
+  local intensity = math.min(1, math.max(0, points or 0) / math.max(1, target or 1))
+  self.fire_swarm:setEmissionRate(FIRE_BASE_RATE + (FIRE_MAX_RATE - FIRE_BASE_RATE) * intensity)
+  local alpha = 0.25 + 0.75 * intensity
+  self.fire_swarm:setColors(1, 1, 1, alpha, 1, 0.8, 0.35, alpha, 1, 0.2, 0.05, 0)
 end
 
 function Effects:burst(x, y, color)
@@ -132,12 +157,16 @@ function Effects:draw_flash(width, height)
   love.graphics.pop()
 end
 
-function Effects:update(dt, books)
+function Effects:update(dt, books, points, target)
   self.shake_amount = self.shake_amount * math.max(0, 1 - 10 * dt)
   self.flash_alpha = math.max(0, self.flash_alpha - 2.5 * dt)
   if self.aura then
     self:set_aura_books(books or 0)
     self.aura:update(dt)
+  end
+  if self.fire_swarm then
+    self:set_fire_points(points, target)
+    self.fire_swarm:update(dt)
   end
   for index = #self.systems, 1, -1 do
     local entry = self.systems[index]
@@ -164,6 +193,16 @@ function Effects:draw_aura(x, y, tile_size)
   love.graphics.setBlendMode("add", "alphamultiply")
   local scale = tile_size / 32
   love.graphics.draw(self.aura, x, y, 0, scale, scale)
+  love.graphics.pop()
+end
+
+function Effects:draw_fire_swarm(x, y, tile_size)
+  if not self.fire_swarm then return end
+  love.graphics.push("all")
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.setBlendMode("add", "alphamultiply")
+  local scale = tile_size / 32
+  love.graphics.draw(self.fire_swarm, x, y, 0, scale, scale)
   love.graphics.pop()
 end
 

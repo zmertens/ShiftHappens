@@ -4,13 +4,25 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 # Game
 
-A simple 2D inremental points game where the player shifts through challenges by collecting books and avoiding hazards and maintaining distance from snakes (also known as **snaeks**).
+A 2D incremental points game: follow a friendly mouse through yellow maze tiles,
+collect cheese checkpoints and off-path bonus books, and avoid snakes (also known
+as **sneks**). An animated fire swarm follows the player and intensifies as their
+current points approach the run's target.
 
-During gameplay, the player moves strategically through levels from top-left to bottom-right where there is a guaranteed book spot. On the way, the player will uncover paths that reward points, and finding a cheese that can unlock special powers and trigger audio and graphical effects.
+Snakes spawn at one per 250 tiles (scaled by difficulty, with a minimum of one
+when space permits) and move once every three hazard movement ticks.
 
-The player moves using keyboard/gamepad/mouse/touch controls as shown in the [Input Events table](#input-events).
+Gain points and movement speed while exploring. **Shift** teleports back to your
+latest cheese checkpoint, using the shift shader animation without rebuilding
+the world.
 
-Other game entites are a randomly spawned piece of cheese and a mouse. It is a friendly mouse that doesn't want to find the snake either.
+The default auto-run mode follows one route through every configured board.
+Space or gamepad A provides a visual jump, while Shift returns to the latest
+checkpoint. Manual pointer and touch movement remain available when both
+`auto_run` and `platform_movement` are disabled.
+
+The game opens at the menu. Choose **Start** to play; after collecting cheese,
+the menu offers **Continue** for the current in-memory game.
 
 ## Requirements
 
@@ -76,114 +88,109 @@ The build disables FreeType's optional bzip2, Brotli, PNG, and HarfBuzz integrat
 avoid linking libraries from unrelated local toolchains. LÖVE's own bundled
 HarfBuzz text-shaping library remains enabled.
 
----
+## Input Events
 
-### Input Events
-
-Short press = 1 second <br />
-Long press = 3 seconds <br />
+Touch Event - Short press = 1 second <br />
+Touch Event - Long press = 3 seconds <br />
 
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
-| Move | Arrow keys | D-pad, analog stick | Left-click and drag | Swipe (1-finger) | 
-| Select | Enter | A | N/A | Short press |
-| Shift Difficulty | Shift L/R | X/Y | Scroll wheel | Swipe (3-finger) |
-| Lunar hop (angled thrust against gravity) | Space | A | Right-click once | Double-tap |
-| Rotate level (gravity rotates with it) | Q / E | L/R shoulder | N/A | N/A |
+| Move | Automatic (`auto_run`) | Automatic (`auto_run`) | Auto-run: N/A | Auto-run: N/A |
+| Select | Enter | A | Left-click menu option | Short press |
+| Return to cheese checkpoint | Shift L/R | X/Y | Scroll wheel | Horizontal swipe (3-finger) |
+| Jump | Space | A | Prototype: N/A | Prototype: N/A |
+| Rotate level view | Q / E | LB / RB | N/A | N/A |
 | Book ability (random from collected books) | B | B | Middle-click once | Long press (and release to activate) |
 | Pause | Ctrl / Esc | Start | N/A | Swipe upwards from bottom (3-finger) |
 
-### Book Abilities and Juice
+### Levels, Games and Incremental Difficulty
 
-`init.json` maps tome atlas indices (row-major, 0-based) to abilities in `book_abilities` (`shield`, `speed`, `surge`). Each board's goal book is a random mapped tome; collecting it adds its ability to your inventory. Pressing the ability input draws one collected book at random and grants its power for 15 seconds (60-second cooldown): **shield** blocks hazards, **speed** is +50% movement, **surge** doubles positive points. Returning to Tutorial Hell clears the inventory.
+All configured boards remain available in a game; following the yellow path is
+optional. Both the player and mouse illuminate yellow tiles, but only the
+player's first visit earns path points. The mouse follows its board's yellow path
+at 110% of the player's running speed, including speed powers.
+It stops at the endpoint rather than forcing a gap or moving the player.
+Touching it earns points and replaces it four path tiles ahead, clamped to the
+endpoint.
 
-Score changes show floating numbers (larger for bigger gains), a combo multiplier with rising pitch, screen shake on big hits and hazards, and a flash on book pickups and activations.
+Each board has cheese one path step from its top-left start and then every ten
+path tiles. Cheese saves the player's position and current points. Manual Shift
+preserves current points and collected items; before any cheese is collected,
+it returns to the game's top-left start. Books spawn off-path when a board has
+an available off-path cell and grant bonus points and book abilities.
 
----
+Games start with 25 points. Earn a randomly selected 100-150 **net new points**
+to win the first game, without needing to collect every book or visit every board.
+The win is saved before the shift effect automatically generates a fresh game,
+with a fresh point vector, 25 starting points, and no visit to the menu.
+Subsequent point-target ranges grow by 25%, with the next target at least 25%
+above the previous target (up to the DLL's signed-integer limit). Player and mouse
+movement speed also increase with the player's current points. JSON board
+dimensions stay unchanged; the single-board fallback grows along its difficulty
+ladder.
 
-### Games and Incremental Difficulty
+Fire is a player-centered visual indicator rather than a board hazard. Its
+particle density and brightness rise with current points and cap when the
+current run target is reached; fire never subtracts points.
 
-Games are scored as win or loss based on the player's final point count. Points are given using a [Point System](#point-system), for example, crossing a level that's 100x100 pixels may award 100 points depending on the grader.
-Whether the player reaches the final point count after crossing a level or through other means will generate a new game.
+At zero or fewer points, gameplay freezes on a scoreboard showing the highest
+score, games won, and levels played. Non-Escape input starts a shift animation
+back to the last cheese in the **same world**, restoring its saved points and
+target progress without awarding them again. Without a checkpoint, recovery
+returns to the top-left with 25 points and zero target progress. Escape opens the
+menu. Checkpoints do not survive closing the application.
 
-Levels are generated from the imported `maze` library function. The number of cells in a maze is a factor that determines how difficult it is for the player to move through it. Each cell contains a probability of spawning an obstacle like fire or snakes, and so with a larger population of cells there may be more of these obstacles.
+With `auto_run` enabled, the player is tethered to a global route built from
+each board's yellow mouse path plus valid bridge cells between boards. One guide
+mouse runs ahead on the same route, continues across board boundaries, and loops
+from the final configured board back toward the first without stopping or
+regenerating the world. Route tethering prevents the player from falling
+off-screen. Shift recovery uses the existing transition and returns to the
+nearest route position for the saved cheese checkpoint.
 
-`init.json` has a field to configure a `maze_file`, which is read through `love.filesystem` so the same
-relative source works from a directory or a packaged `.love` archive. The file
-contains one JSON object or an ordered array of objects. Each object becomes
-one board on a **top-aligned horizontal scrolling field**, with readable
-32-pixel tiles and a camera following the player. Players freely cross levels from left to right, and top to down.
+Setting `auto_run` to `false` while leaving `platform_movement` enabled uses
+connected solid yellow mouse paths across the configured boards. Only the first
+mouse starts immediately; at its endpoint it stops and spawns the next mouse on
+the adjacent tile of the next board. Each following mouse traces a path from that
+entry to its board's exit, with edge connectors for boards of different heights.
+Completed mice remain at their endpoints and touching them does not restart them
+or award mouse-contact points in this mode. Gravity and momentum are active,
+and A/D plus Space control screen-relative movement and jumping. Q/E or the
+gamepad shoulder buttons rotate the world in quarter turns: gravity remains
+screen-down, movement remains screen-horizontal, and jumping pushes against the
+new gravity direction.
+Setting both options to `false` restores four-direction arcade movement, visual
+hops, pointer navigation, and the rotatable view.
 
-Visible board tiles and visited-path highlights use one reusable streaming
-LÖVE `SpriteBatch`; visible goal books use another. Batches grow as needed for
-larger windows and retain viewport culling, tile-wall gaps, and transition effects.
-Entities, fire particles, and player effects keep their existing rendering path.
-No geometry shader or additional graphics API support is required.
+### Generating a Level from a maze
 
-Unsupported settings and values fail with an explanatory error rather than
-silently generating defaults, dropping boards, or truncating dimensions.
-
-See [Input Events table](#input-events) for player controls to manually shift the difficulty.
-
----
-
-The wins and losses table chosen by the Fans is finally converted by a designated Referee grader into X's and dot characters like below. This format is type-strict as it is passed to the imported library `maze` function. This is called the "mask source".
-
-```
-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-X..........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-X................XXXXXXXXXXXXXXXXX..XXXXXXXXXXXXXXXXXXXXXXXXXXX
-X......................XXX..........XXXXXXXXXXXXXXXXXXXXXXXXXXX
-X............................XXX....XXXXXXXXXXXXXXX..........XX
-X.........XXXXXXXXX.......XXXXXXX..........XXXX.......XXXX...XX
-X.............XXX............XXXX..........XXXX...XXXXXXXXXXXXX
-X......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX..............XXXXXXXXXXX
-X............XXXXXXXXXXXXXXXXXXXXXXXXXXXXX..................XXX
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX...XX............X
-X.........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX....XXX..........X
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
-X................XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX......X
-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-```
-
-Mask conventions: *X* is an unlinked cell (has no neighbors), *.* represents a linkable and traversable cell, and the lines of text in the mask source are rectangular in area.
-
-## Levels and the Game Enviornment
-
-Levels are formed using the included  *maze* library.
-To trigger a maze generation, call the *maze* function:
 ```lua
-local res = maze("-r 8 -c 8 --seed=19937 --distances -o b64")
+local res = maze("-r 8 -c 8 --seed=19937 --distances -o result.txt")
 ```
-  * `-c` or `--columns` are the number of columns in the 2D orthographic maze.
-  * `-d` or `--distances` is the optional setting to compute a shortest-path from `[a:b]`, which is from cell "a" to "b", inclusive.
-  * `-l` or `--levels` are the number of levels or stacks of a 2D orthographic maze, laid out left-to-right in plain text.
-  * `-m` or `--mask` is the mask source string or file for maze generation.
-  * `-o` or `--output` is the optional setting to format maze return values (base64, Wavefront object, plain ASCII text, and/or image files).
-  * `-r` or `--rows` are the number of rows in the 2D orthographic maze.
-  * `-s` or `--seed` is the maze library's random number generator seed setting.
 
-Unsupported settings and values fail with an explanatory error rather than
-silently generating defaults, dropping boards, or truncating dimensions.
+This could be a `result.txt`:
 
-### Difficulty and completing a game
+```txt
++---+---+---+---+---+---+---+---+
+| 0   1   2   3   4   5   6   7 |
++   +   +---+   +   +   +---+   +
+| 1 | 2 | 5   4 | 5 | 6 | 9   8 |
++   +   +---+   +   +---+---+   +
+| 2 | 3 | 6   5 | 6 | B   A   9 |
++   +   +   +---+---+   +   +   +
+| 3 | 4 | 7 | E   D   C | B | A |
++   +   +---+---+---+   +   +   +
+| 4 | 5 | G   F   E   D | C | B |
++   +---+   +   +---+   +   +   +
+| 5 | I   H | G | F   E | D | C |
++---+   +---+---+---+---+---+   +
+| K   J | I   H   G   F   E   D |
++---+---+---+---+---+   +---+   +
+| L   K   J   I   H   G | F   E |
++---+---+---+---+---+---+---+---+
+```
 
-See [Input Events table](#input-events) for player controls to change difficulty settings in game.
-
-Collect **all boards' books** to trigger one automatic shift up in difficulty and start a new game. Book and path progress reset on regeneration, while score, lifetime books, book abilities, and the decorative background persist.
-
-The six difficulties keep JSON dimensions unchanged. Starting at **Steady (3)**,
-they scale fire/snake spawn counts by `difficulty / 3`, requesting at least one of
-each per board (limited by unreserved spawn space), and set their movement interval to `1.8 - 0.2 * difficulty`
-seconds: Tutorial Hell 1.6s, Warm Up 1.4s, Steady 1.2s, Tricky 1.0s,
-Hairy 0.8s, Snaek Pit 0.6s. At difficulty six, collecting all books
-regenerates a fresh group at six; manual upward shifts are capped. Loss
-recovery resets the run's score/negative shifts and returns the whole group to
-Tutorial Hell, clearing active powers. Without `maze_file`, the original
-single-board 6x6 through 20x20 size ladder remains available.
-
-Graded paths are passed to the *maze* function with the `--distances=[a:b]` parameter representing a path between "a" and "b". In order to represent game entities and obstacles, a mask source is created such as the following:
+Using the `--mask` parameter allows for blocking-out regions or boundaries and thus more level design control.
 
 ```
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -203,12 +210,12 @@ X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX......X
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 ```
 
-Mask conventions: *X* is an unlinked cell (has no neighbors), *.* represents a linkable and traversable cell, and the lines of text in the mask source are rectangular in area.
+The mask conventions are *X* is an unlinked cell (one that has no neighbors), and *.* represents a linkable and traversable cell for the player. Note that the text has to be rectangular in area.
 
-### Background
+### Graphics and Effects
 
-A decorative maze background is generated once per game and cached as a
-512x512 texture. It stays unchanged through level shifts, and loss recovery,
+The decorative background is not traversable. It is generated once per application and cached as a
+texture. It stays unchanged through new games, checkpoint shifts, and loss recovery,
 including window resizing. Two faint depth layers follow player movement with
 smoothed parallax; it settles when standing still and freezes while paused. The foreground
 board is slightly translucent so the pattern remains visible beneath it and
@@ -216,18 +223,7 @@ in the margins. Background geometry has no effect on movement or scoring.
 Tune the artwork in `shifthappens\background.lua` and depth offsets in
 `shifthappens\Shaders\background.fs.glsl`.
 
-## Scoring, Grading, and Persistence
-
-Scoring lives in `shifthappens\scoring.lua`. It is pure Lua (no LÖVE calls
-except the default filesystem), so it can be tested on its own. Scoring
-**records** shifts but never changes difficulty: shift up/down stays entirely
-under the player's control, and the only automatic shift is still the one
-earned by collecting every book.
-
 ### Point System
-
-Points are incremental. Every event below is added to the run total as it
-happens; the active grader may multiply it (see [Graders](#graders)).
 
 | Event | Points |
 | --- | --- |
@@ -238,89 +234,34 @@ happens; the active grader may multiply it (see [Graders](#graders)).
 | Fire | -5 |
 | Snake bite | -10 |
 | Snake constricts | -25 |
-| Win (all books in the group) | +500 |
-| Shift up / shift down | 0 |
-| Loss | Run ends; score resets to 0 |
+| Win (net-point target reached) | +500 |
+| Shift to checkpoint | 0 |
+| Loss | Show scoreboard; restore checkpoint points after input |
 
-### Levels as a data set
+### Scoreboards and statistics
 
-A run starts fresh and ends on a loss (or when the window closes). During a
-run, each completed level (all books collected) is closed into the graded data
-set as an **integer percentage of par**:
+The configured `scores.json` is written through LÖVE's save filesystem, not into
+the source directory. Losses, wins, and closing an unfinished game record the
+score, peak score, seed, point vector, target progress, and levels played.
+Wins use the `"win"` outcome. High scores compare peak scores, so losing all
+points does not erase the player's best performance.
 
-- **par** = path points × grader bonus multiplier + 50 per book + 500 win
-- **percent** = round(level points × 100 / par), clamped to 0..100
-- each entry also stores the difficulty (1-6) it was earned at
+History keeps the newest 50 records plus the best record. Lifetime games won and
+levels played are stored separately and survive trimming. A level counts once
+per game when visited; retrying the same checkpoint does not count it twice.
+Older version-1 files are upgraded in memory without deleting their existing
+records; totals can only be reconstructed from records still present in an old
+file. Corrupt/unreadable files are not overwritten, and persistence errors appear
+in the status bar.
 
-A manual shift regenerates the level, so its partial points stay in the run
-total but the level is *not graded* (counted as abandoned). Shifting therefore
-never hurts or inflates a grade. A finished run's data set looks like:
+### Gameplay module boundaries
 
-```lua
-local game_scores = {97, 95, 89, 99, 89, 95, 96, 100, 98, 89}
-```
-
-### Statistics and grades
-
-`Scoring.stats(values)` validates an integer sequence and returns `count`,
-`sum`, `min`, `max`, `mean`, `median`, `mode`, `mode_count`, `variance`, and
-`stddev` (population). Results are deterministic: mode ties pick the smallest
-value, and fractional grader points are rounded per event (half away from zero).
-
-`Scoring.grade(values, pass_mark)` turns the data set into:
-
-- a **letter** from the mean: S ≥ 95, A ≥ 85, B ≥ 70, C ≥ 55, D ≥ 40, else F
-- **wins/losses**: each level at or above the pass mark (default 70) is a `W`,
-  otherwise an `L`, also given as an outcome string such as `"WWLW"`
-
-The sample above is an **A** (mean 94.7, median 95.5, mode 89, sd 4.0, 10 W).
-
-### String format and persistence
-
-`Scoring.format_run(run)` renders one line, shown on the game-over screen:
-
-```
-loss | 547 pts | grade A | levels 1 (W) | mean 92.0% sd 0.0 | peak difficulty 3 | shifts +1/-1
-```
-
-Runs are saved to the `scores` file named in `init.json` (`scores.json`) in
-LÖVE's save directory for the `scores` identity, as deterministic JSON
-(`{"version": 1, "runs": [...], "best": {...}}`). The newest 50 runs and the
-best score are kept. A run is written once, on loss or on quit. A corrupt or
-unknown-version file is reported and left untouched; saving is disabled for
-that session instead of overwriting it. Remove `scores` from `init.json` to
-disable persistence.
-
-### Graders
-
-Graders (`grader.lua`, switched from the pause menu) weight events:
-Classic ×1, Fan ×1.5 bonuses / ×0.75 hazards, Player ×2 bonuses / ×0.5 hazards.
-Par uses the same bonus multiplier, so grades stay comparable across graders.
-
-### Level Grade Formula
-
-The transition screen shows a per-level formula grade:
-
-(total positive shifts × (total positive shifts + 1)) / (2 × total negative
-shifts) + collected books ^ remaining points. With zero negative shifts the
-divisor is 2. Very large results display as `LEGENDARY`.
-
-### Iteration plan
-
-Implemented now: incremental points, per-level percentages, statistics,
-letter grades, W/L outcomes, string output, and JSON history.
-
-Next iterations, each small and testable on its own:
-
-1. **History view**: show `Scoring.format_history(history, 5)` in the pause
-   menu or About screen.
-2. **Difficulty-aware results**: report grades per difficulty (1-6) so players
-   see how they score where they choose to play. Advisory only; never shift
-   automatically.
-3. **Referee mask**: map a run's `W`/`L` outcome string onto the maze mask
-   source (`W` → `.`, `L` → `X`) to seed the next background or level shape.
-4. **Fans and referees**: let multiple graders score the same data set and
-   pick the reported grade (Fans prefer the Player grade unless it loses and
-   the Referee grade mostly wins).
+- `game.lua`: coordinates input, physics, world rendering, and transition effects.
+- `guide.lua`: yellow paths, guide traversal, illumination, checkpoint placement,
+  and off-path book placement.
+- `run.lua`: point targets, point vectors, score-scaled movement, and checkpoint
+  snapshots/recovery.
+- `game_ui.lua`: menu, status bar, and loss scoreboard presentation/selection.
+- `scoring.lua`: score history, highest score, and lifetime statistics.
 
 ---

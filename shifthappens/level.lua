@@ -1,15 +1,8 @@
 -- Level generation: wraps the maze FFI library, parses its output, and maps
--- shift difficulty to maze dimensions. The cdef lives at module scope so the
--- prototype is only declared once even when many levels are generated.
+-- shift difficulty to maze dimensions.
 local ffi = require("ffi")
 local json = require("json")
-
-ffi.cdef[[
-  char *maze(const char *args);
-  void maze_free(char *s);
-]]
-
-local maze_library = ffi.load("maze")
+local maze_library = require("maze")
 
 local Level = {}
 

@@ -241,7 +241,22 @@ end
 -- History persistence. `fs` follows the love.filesystem API (getInfo, read,
 -- write) and defaults to it; tests inject an in-memory table.
 function Scoring.new_history()
-  return {version = Scoring.VERSION, runs = {}}
+  return {version = Scoring.VERSION, runs = {}, totals = {games_won = 0, levels_played = 0}}
+end
+
+local function add_totals(totals, run)
+  totals.games_won = totals.games_won + (run.outcome == "win" and 1 or 0)
+  totals.levels_played = totals.levels_played + (run.levels_played_delta or run.levels_played or run.levels or 0)
+end
+
+local function valid_run(run)
+  if type(run) ~= "table" or not is_integer(run.score)
+      or (run.peak_score ~= nil and not is_integer(run.peak_score)) then return false end
+  for _, key in ipairs({"levels", "levels_played", "levels_played_delta"}) do
+    local value = run[key]
+    if value ~= nil and (not is_integer(value) or value < 0) then return false end
+  end
+  return true
 end
 
 local function default_fs(fs)
@@ -263,9 +278,20 @@ function Scoring.load(path, fs)
     return nil, "Unsupported score file format in " .. path
   end
   for index, run in ipairs(history.runs) do
-    if type(run) ~= "table" or not is_integer(run.score) then
+    if not valid_run(run) then
       return nil, ("Invalid run %d in %s"):format(index, path)
     end
+  end
+  if history.best ~= nil and not valid_run(history.best) then
+    return nil, "Invalid best score in " .. path
+  end
+  if history.totals == nil then
+    history.totals = {games_won = 0, levels_played = 0}
+    for _, run in ipairs(history.runs) do add_totals(history.totals, run) end
+  elseif type(history.totals) ~= "table" or not is_integer(history.totals.games_won)
+      or history.totals.games_won < 0 or not is_integer(history.totals.levels_played)
+      or history.totals.levels_played < 0 then
+    return nil, "Invalid lifetime statistics in " .. path
   end
   return history
 end
@@ -282,9 +308,10 @@ end
 -- the earlier run). Returns true when the run is a new best.
 function Scoring.record_run(history, run, max_runs)
   max_runs = max_runs or Scoring.MAX_RUNS
+  add_totals(history.totals, run)
   history.runs[#history.runs + 1] = run
   while #history.runs > max_runs do table.remove(history.runs, 1) end
-  if not history.best or run.score > history.best.score then
+  if not history.best or (run.peak_score or run.score) > (history.best.peak_score or history.best.score) then
     history.best = run
     return true
   end

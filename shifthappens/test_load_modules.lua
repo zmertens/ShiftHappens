@@ -32,7 +32,8 @@ local Effects = safe_require("effects")
 print("\n[Verifying module structure]")
 
 if Physics then
-  local functions = {"new", "spawn", "update", "steer", "cell", "offset", "remove", "snap_to_grid"}
+  local functions = {"new", "spawn", "update", "steer", "cell", "offset", "remove", "snap_to_grid",
+    "enable_platformer", "place_on_platform", "drive", "jump", "platform_cell"}
   for _, fn in ipairs(functions) do
     if type(Physics[fn]) == "function" then
       print("✓ Physics." .. fn)
