@@ -1,6 +1,4 @@
 {
-    "about_details": ["Swipe and find paths, collect books, and shift happens\n",
-        "games,puzzles,mazes,lua,love2d\n"],
     "audio_volume": 40,
     "auto_run": false,
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
@@ -9,6 +7,7 @@
     "commentary": ["that's a nope rope,", "snaek!", "shift happens", "keep going!", "found a good book", "give a mouse a cookie...", "nice, cheese"],
     "fire_spritesheet": "Sprites/explosion_atlas_512x512.png",
     "fonts": ["Fonts/DMSans.ttf", "Fonts/Karla-Regular.ttf"],
+    "game_details": ["Iterate and catch mice, collect books, and shift happens\n", "games,puzzles,mazes,lua,love2d\n"],
     "maze_file": "mazes.json",
     "mouse_spritesheet": "Sprites/mouse.png",
     "music": ["SoundFX/Abstract and Strange Drum Loop #5.ogg", "SoundFX/Industrial Techno #1 (looped).ogg"],

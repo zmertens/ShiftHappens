@@ -4,25 +4,34 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 # Game
 
-A 2D incremental points game: follow a friendly mouse through yellow maze tiles,
-collect cheese checkpoints and off-path bonus books, and avoid snakes (also known
-as **sneks**). An animated fire swarm follows the player and intensifies as their
-current points approach the run's target.
+A 2D incremental points game where you follow a friendly mouse over maze-like levels and dodge snakes.
+Collect books and gain abilities. Snatch the cheese to store a checkpoint.
+Avoid snakes along the way.
+An animated fire swarm follows the player and intensifies as their current points approach the run's target (this does not penalize the player's points).
 
-Snakes spawn at one per 250 tiles (scaled by difficulty, with a minimum of one
-when space permits) and move once every three hazard movement ticks.
+**Shift** forward and backwards to new and exciting cheeses.
 
-Gain points and movement speed while exploring. **Shift** teleports back to your
-latest cheese checkpoint, using the shift shader animation without rebuilding
-the world.
+The [Input Controls](#input-events) are listed below. The game contains an `init.json` in addition to `conf.lua` for adding start-up configurations.
 
-The default auto-run mode follows one route through every configured board.
-Space or gamepad A provides a visual jump, while Shift returns to the latest
-checkpoint. Manual pointer and touch movement remain available when both
-`auto_run` and `platform_movement` are disabled.
+A brief example of the `init.json` fields:
+```json
+{
+    "audio_volume": 40,
+    "auto_run": false,
+    "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
+    "cheese_spritesheet": "Sprites/materials1.png",
+    "game_details": ["Iterate and catch mice, collect books, and shift happens\n", "games,puzzles,mazes,lua,love2d\n"],
+    "players": ["Players/warrior_m.png",
+        "Players/mage_f.png",
+        "Players/ranger_m.png",
+        "Players/healer_f.png"
+    ],
+    "scores": "scores.json",
+    "tutorial_hell_enabled": true
+}
+```
 
-The game opens at the menu. Choose **Start** to play; after collecting cheese,
-the menu offers **Continue** for the current in-memory game.
+The `tutorial_hell_enabled` is an automated walkthrough of how the game is played. Disabling at startup means the player always receives a `W` or `L` after a game; where enabling it starts a game with endless levels and no scoring.
 
 ## Requirements
 
@@ -95,80 +104,35 @@ Touch Event - Long press = 3 seconds <br />
 
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
-| Move | Automatic (`auto_run`) | Automatic (`auto_run`) | Auto-run: N/A | Auto-run: N/A |
+| Book ability | B | B | N / A | Long press (and release to activate) |
+| Fullscreen Enter/Exit | F | N / A | N / A | N / A |
+| Move | W / A / S / D and Arrow keys | Joystick | N / A | N / A |
 | Select | Enter | A | Left-click menu option | Short press |
-| Return to cheese checkpoint | Shift L/R | X/Y | Scroll wheel | Horizontal swipe (3-finger) |
-| Jump | Space | A | Prototype: N/A | Prototype: N/A |
-| Rotate level view | Q / E | LB / RB | N/A | N/A |
-| Book ability (random from collected books) | B | B | Middle-click once | Long press (and release to activate) |
-| Pause | Ctrl / Esc | Start | N/A | Swipe upwards from bottom (3-finger) |
+| Shift - Return to previous cheese | Shift L / R | X / Y | N / A | Horizontal swipe (3-finger) |
+| Jump | Space | A | N / A | N / A |
+| Rotate level view | Q / E | LB / RB | Scroll wheel | N / A |
+| Pause/Resume | Ctrl / Esc | Start | N / A | Swipe upwards from bottom (3-finger) |
 
-### Levels, Games and Incremental Difficulty
+Note that the `init.json` file contains a configurable field (boolean) called, "auto_run".
 
-All configured boards remain available in a game; following the yellow path is
-optional. Both the player and mouse illuminate yellow tiles, but only the
-player's first visit earns path points. The mouse follows its board's yellow path
-at 110% of the player's running speed, including speed powers.
-It stops at the endpoint rather than forcing a gap or moving the player.
-Touching it earns points and replaces it four path tiles ahead, clamped to the
-endpoint.
+### Games, Levels and Incremental Difficulty
 
-Each board has cheese one path step from its top-left start and then every ten
-path tiles. Cheese saves the player's position and current points. Manual Shift
-preserves current points and collected items; before any cheese is collected,
-it returns to the game's top-left start. Books spawn off-path when a board has
-an available off-path cell and grant bonus points and book abilities.
+Levels are generated using the included `maze` library.
+The levels are connected seamlessly and the player can wrap through levels until the meet the necessary point level to win a Game.
+For example, the first game requires 1000 points and has two levels.
+The player obtains only 100 points in the first level and 800 points in the second level; then the player repeats levels one and maybe level two until they reach the extra 100 points to beat the game.
+The amount of points in a level, and the required goal points is chosen randomly with incremental sizes to match difficulty.
 
-Games start with 25 points. Earn a randomly selected 100-150 **net new points**
-to win the first game, without needing to collect every book or visit every board.
-The win is saved before the shift effect automatically generates a fresh game,
-with a fresh point vector, 25 starting points, and no visit to the menu.
-Subsequent point-target ranges grow by 25%, with the next target at least 25%
-above the previous target (up to the DLL's signed-integer limit). Player and mouse
-movement speed also increase with the player's current points. JSON board
-dimensions stay unchanged; the single-board fallback grows along its difficulty
-ladder.
+Wins and losses are stored as a string of `W` or `L` until the player chooses to exit the game, and then the scores are written to a file - [scoring](#scoreboards-and-persistence).
 
-Fire trails behind the player as a visual indicator rather than a board hazard.
-Its particle density and brightness rise with current points and cap when the
-current run target is reached; fire never subtracts points.
 
-At zero or fewer points, gameplay freezes on a scoreboard showing the highest
-score, games won, and levels played. Non-Escape input starts a shift animation
-back to the last cheese in the **same world**, restoring its saved points and
-target progress without awarding them again. Without a checkpoint, recovery
-returns to the top-left with 25 points and zero target progress. Escape opens the
-menu. Checkpoints do not survive closing the application.
-
-With `auto_run` enabled, the player is tethered to a global route built from
-each board's yellow mouse path plus valid bridge cells between boards. One guide
-mouse runs ahead on the same route, continues across board boundaries, and loops
-from the final configured board back toward the first without stopping or
-regenerating the world. Route tethering prevents the player from falling
-off-screen. Shift recovery uses the existing transition and returns to the
-nearest route position for the saved cheese checkpoint.
-
-Setting `auto_run` to `false` while leaving `platform_movement` enabled uses
-connected solid yellow mouse paths across the configured boards. Only the first
-mouse starts immediately; at its endpoint it stops and spawns the next mouse on
-the adjacent tile of the next board. Each following mouse traces a path from that
-entry to its board's exit, with edge connectors for boards of different heights.
-Completed mice remain at their endpoints and touching them does not restart them
-or award mouse-contact points in this mode. Gravity and momentum are active,
-and A/D plus Space control screen-relative movement and jumping. Q/E or the
-gamepad shoulder buttons rotate the world in quarter turns: gravity remains
-screen-down, movement remains screen-horizontal, and jumping pushes against the
-new gravity direction.
-Setting both options to `false` restores four-direction arcade movement, visual
-hops, pointer navigation, and the rotatable view.
-
-### Generating a Level from a maze
+### Generating a Level from a Maze
 
 ```lua
 local res = maze("-r 8 -c 8 --seed=19937 --distances -o result.txt")
 ```
 
-This could be a `result.txt`:
+This could be a `result.txt` output:
 
 ```txt
 +---+---+---+---+---+---+---+---+
@@ -190,7 +154,7 @@ This could be a `result.txt`:
 +---+---+---+---+---+---+---+---+
 ```
 
-Using the `--mask` parameter allows for blocking-out regions or boundaries and thus more level design control.
+Using the `--mask` parameter allows for blocking-out cells and thus more level design control.
 
 ```
 XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -212,56 +176,62 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
 The mask conventions are *X* is an unlinked cell (one that has no neighbors), and *.* represents a linkable and traversable cell for the player. Note that the text has to be rectangular in area.
 
-### Graphics and Effects
-
-The decorative background is not traversable. It is generated once per application and cached as a
-texture. It stays unchanged through new games, checkpoint shifts, and loss recovery,
-including window resizing. Two faint depth layers follow player movement with
-smoothed parallax; it settles when standing still and freezes while paused. The foreground
-board is slightly translucent so the pattern remains visible beneath it and
-in the margins. Background geometry has no effect on movement or scoring.
-Tune the artwork in `shifthappens\background.lua` and depth offsets in
-`shifthappens\Shaders\background.fs.glsl`.
-
 ### Point System
+
+Players gain points by iterating over cells on the golden path, and a cheese, a mouse, or a book cell also gives points.
+Gaining points adds particles to the trailing particles on the player.
+Players lose points when hitting a snake or flying off a level.
+Additionally, players can shift to return to the last cheese or starting cell, which also gives a few points.
 
 | Event | Points |
 | --- | --- |
-| Path step (first visit to scoring-path cell *n*) | +n |
-| Book collected | +50 |
-| Cheese collected | +25 |
-| Mouse found | +10 |
-| Fire | -5 |
-| Snake bite | -10 |
-| Snake constricts | -25 |
-| Win (net-point target reached) | +500 |
-| Shift to checkpoint | 0 |
-| Loss | Show scoreboard; restore checkpoint points after input |
+| Book collected | +512 |
+| Cheese collected | +256 |
+| Golden path cell | +16 |
+| Mouse caught | +1024 |
+| Snake bite | -2048 |
+| Game win | +4096 |
+| Shift | +8 |
 
-### Scoreboards and statistics
+When a player reaches a sub-zero point threshold their points reset with an automated shift and a new set of levels and a new game.
 
-The configured `scores.json` is written through LÖVE's save filesystem, not into
-the source directory. Losses, wins, and closing an unfinished game record the
-score, peak score, seed, point vector, target progress, and levels played.
-Wins use the `"win"` outcome. High scores compare peak scores, so losing all
-points does not erase the player's best performance.
+### Scoreboards and Persistence
 
-History keeps the newest 50 records plus the best record. Lifetime games won and
-levels played are stored separately and survive trimming. A level counts once
-per game when visited; retrying the same checkpoint does not count it twice.
-Older version-1 files are upgraded in memory without deleting their existing
-records; totals can only be reconstructed from records still present in an old
-file. Corrupt/unreadable files are not overwritten, and persistence errors appear
-in the status bar.
+The `scoring.lua` file handles writing persistence of scores using JSON format:
 
-### Gameplay module boundaries
-
-- `game.lua`: coordinates input, physics, world rendering, and transition effects.
-- `guide.lua`: yellow paths, guide traversal, illumination, checkpoint placement,
-  and off-path book placement.
-- `run.lua`: point targets, point vectors, score-scaled movement, and checkpoint
-  snapshots/recovery.
-- `game_ui.lua`: menu, status bar, and loss scoreboard presentation/selection.
-- `scoring.lua`: score history, highest score, and lifetime statistics.
+```json
+[
+  {
+    "game_points_required": 1000,
+    "maze_arguments": "-r 10 -c 10 -l 2 -a dfs -s 42 -o b64",
+    "score": "W"
+  },
+  {
+    "game_points_required": 2000,
+    "maze_arguments": "-r 20 -c 20 -l 4 -a sidewinder -s 64 -o b64",
+    "score": "W"
+  },
+  {
+    "game_points_required": 3000,
+    "maze_arguments": "-r 30 -c 30 -l 6 -a binary_tree -s 42 -o b64",
+    "score": "L"
+  },
+  {
+    "game_points_required": 4000,
+    "maze_arguments": "-r 40 -c 40 -l 8 -a prims -s 42 -o b64",
+    "score": ""
+  }
+]
+```
+Note the last game's score is an empty string, which means the game did not complete when exiting the app.
 
 ---
+
+### Graphics and Effects
+
+The decorative background is not traversable.
+It is generated once per application and cached as a texture. It stays unchanged through new games, checkpoint shifts, and loss recovery, including window resizing.
+Two faint depth layers follow player movement with smoothed parallax; it settles when standing still and freezes while paused.
+The foreground board is slightly translucent so the pattern remains visible beneath it and in the margins.
+Background geometry has no effect on movement or scoring.
+Tune the artwork in `shifthappens\background.lua` and depth offsets in `shifthappens\Shaders\background.fs.glsl`.
