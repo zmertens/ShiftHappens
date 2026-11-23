@@ -5,7 +5,7 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 # Game
 
 A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of
-covered paper tiles. Walk the maze paths with your painter to uncover tiles; a fully painted
+covered paper tiles. Glide your painter anywhere on the board to uncover tiles; tiles linked by maze paths paint faster. A fully painted
 tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the
 scale as you chain tiles together.
 
@@ -97,7 +97,7 @@ HarfBuzz text-shaping library remains enabled.
 
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
-| Walk the maze | W / A / S / D, arrows | D-pad / left stick | Hold left button toward a spot | Drag toward a spot |
+| Move freely | W / A / S / D, arrows | D-pad / left stick | Hold left button to glide toward the pointer | Drag to glide toward your finger |
 | Bigger brush (shift up) | Shift, E | Y / RB | Wheel up | Double tap (cycles sizes) |
 | Smaller brush (shift down) | Ctrl, Q | X / LB | Wheel down | Double tap (cycles sizes) |
 | Pause / resume | Esc, P | Start | N / A | 3-finger swipe up |

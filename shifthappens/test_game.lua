@@ -48,16 +48,26 @@ local function run()
   for _ = 1, 20 do board:update(0.05) end
   check("tile lift settles at 1", math.abs(board.tiles[0].lift - 1) < 1e-6)
 
-  -- Walking only follows maze links.
-  local blocked
+  -- Movement is free (walls do not block) and stays on the board.
+  board:steer(1, 1)
+  for _ = 1, 20 do board:update(0.05) end
+  check("player moves freely", board.player.x > 2 and board.player.y > 2)
+  board:steer(-1, -1)
+  for _ = 1, 200 do board:update(0.05) end
+  check("player clamped to board", board.player.x == 1 and board.player.y == 1)
+
+  -- Tiles linked through the maze paint faster than unlinked neighbors.
+  board = new_board({})
+  local _, linked_id = next(board.cells[0].links)
+  local unlinked_id
   for _, name in ipairs({"up", "down", "left", "right"}) do
-    if not board.cells[0].links[name] then blocked = name end
+    local id = ({right = 1, down = 8})[name]
+    if id and not board.cells[0].links[name] then unlinked_id = id end
   end
-  check("walls block movement", not board:move(blocked))
-  local open = next(board.cells[0].links)
-  check("links allow movement", board:move(open))
-  for _ = 1, 10 do board:update(0.05) end
-  check("player arrived", board.player.cell == board.cells[0].links[open])
+  if unlinked_id then
+    board:paint_at(1, 1, 1.5, 0.1, 0)
+    check("path tiles paint faster", board.tiles[linked_id].paint > board.tiles[unlinked_id].paint)
+  end
 
   -- A bigger brush paints neighbors; the farthest tile hides the cheese that wakes the mouse.
   events = {}

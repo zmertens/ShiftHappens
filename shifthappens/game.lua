@@ -179,27 +179,31 @@ function Game:change_radius(delta)
   end
 end
 
-function Game:input_direction()
-  local board = self.board
-  for _, entry in ipairs({{"up", "w"}, {"down", "s"}, {"left", "a"}, {"right", "d"}}) do
-    if love.keyboard.isDown(entry[1], entry[2]) then return entry[1] end
-  end
+function Game:input_vector()
+  local dx, dy = 0, 0
+  if love.keyboard.isDown("left", "a") then dx = dx - 1 end
+  if love.keyboard.isDown("right", "d") then dx = dx + 1 end
+  if love.keyboard.isDown("up", "w") then dy = dy - 1 end
+  if love.keyboard.isDown("down", "s") then dy = dy + 1 end
   for _, joystick in ipairs(love.joystick.getJoysticks()) do
     if joystick:isGamepad() then
-      for name, button in pairs({up = "dpup", down = "dpdown", left = "dpleft", right = "dpright"}) do
-        if joystick:isGamepadDown(button) then return name end
-      end
-      local ax, ay = joystick:getGamepadAxis("leftx"), joystick:getGamepadAxis("lefty")
-      if math.max(math.abs(ax), math.abs(ay)) > 0.5 then
-        if math.abs(ax) > math.abs(ay) then return ax > 0 and "right" or "left" end
-        return ay > 0 and "down" or "up"
-      end
+      dx = dx + joystick:getGamepadAxis("leftx") + (joystick:isGamepadDown("dpright") and 1 or 0)
+        - (joystick:isGamepadDown("dpleft") and 1 or 0)
+      dy = dy + joystick:getGamepadAxis("lefty") + (joystick:isGamepadDown("dpdown") and 1 or 0)
+        - (joystick:isGamepadDown("dpup") and 1 or 0)
     end
   end
   if self.pointer then
-    local L = self.layout
-    return board:direction_toward((self.pointer.x - L.ox) / L.tile + 0.5, (self.pointer.y - L.oy) / L.tile + 0.5)
+    local L, player = self.layout, self.board.player
+    local px, py = self:grid_to_pixel(player.x, player.y)
+    local ox, oy = self.pointer.x - px, self.pointer.y - py
+    local distance = math.sqrt(ox * ox + oy * oy)
+    -- Ease off near the pointer so the painter settles on it instead of jittering.
+    local strength = math.min(1, distance / L.tile)
+    if distance > 4 then dx, dy = dx + ox / distance * strength, dy + oy / distance * strength end
   end
+  if math.abs(dx) < 0.2 and math.abs(dy) < 0.2 then return 0, 0 end
+  return dx, dy
 end
 
 function Game:update(dt)
@@ -209,8 +213,7 @@ function Game:update(dt)
   self.hint_time = self.hint_time - dt
   self.tweens:update(dt)
   self.effects:update(dt)
-  local direction = self:input_direction()
-  if direction then self.board:move(direction) end
+  self.board:steer(self:input_vector())
   self.board:update(dt)
 
   if self.complete_timer then
@@ -386,7 +389,7 @@ function Game:draw_hud()
 
   if self.hint_time > 0 then
     love.graphics.setColor(0.3, 0.17, 0.22, math.min(1, self.hint_time))
-    love.graphics.printf("Walk the paths to paint tiles  ·  Shift: bigger brush  ·  Ctrl: smaller  ·  Esc: pause",
+    love.graphics.printf("Move to paint tiles (paths paint faster)  ·  Shift: bigger brush  ·  Ctrl: smaller  ·  Esc: pause",
       0, height - 26, width, "center")
   end
   if self.complete_timer then

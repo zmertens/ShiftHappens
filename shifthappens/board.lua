@@ -14,7 +14,9 @@ Board.POINTS = {tile = 10, book = 50, snake = 25, cheese = 100, level = 200}
 Board.BOOK_COUNT = 56
 
 local PAINT_RATE = 2.2
-local STEP_DURATION = 0.13
+local PLAYER_SPEED = 4.2
+local ACCELERATION = 14
+local PATH_BONUS, OFF_PATH = 1.5, 0.7
 local COMBO_WINDOW = 2
 local STEPS = {up = {-1, 0}, down = {1, 0}, left = {0, -1}, right = {0, 1}}
 local WANDER_SPEED = {mouse = 2.6, snake = 1.1}
@@ -38,7 +40,8 @@ function Board.new(opts)
     combo = 0,
     combo_timer = 0,
     complete = false,
-    player = {cell = 0, x = 1, y = 1, facing = "down", moving = false, t = 0},
+    input_x = 0, input_y = 0,
+    player = {cell = 0, x = 1, y = 1, vx = 0, vy = 0, facing = "down", moving = false},
   }, Board)
 
   local content = Level.rng(opts.seed + 7)
@@ -80,38 +83,30 @@ function Board:cycle_radius()
   self.radius_index = self.radius_index % #Board.RADII + 1
 end
 
-function Board:move(direction)
-  local player = self.player
-  local step = STEPS[direction]
-  if not step then return false end
-  player.facing = direction
-  local target = self.cells[player.cell].links[direction]
-  if player.moving or not target then return false end
-  player.moving, player.t, player.target = true, 0, target
-  player.from_x, player.from_y = player.x, player.y
-  return true
+-- Free movement: `dx, dy` is the desired direction (each -1..1). The painter
+-- glides anywhere on the board; maze links only affect how fast tiles paint.
+function Board:steer(dx, dy)
+  local length = math.sqrt(dx * dx + dy * dy)
+  if length > 1 then dx, dy = dx / length, dy / length end
+  self.input_x, self.input_y = dx, dy
 end
 
--- Picks the maze direction that best closes in on a grid position.
-function Board:direction_toward(column, row)
-  local player = self.player
-  local dx, dy = column - player.x, row - player.y
-  local horizontal = dx > 0 and "right" or "left"
-  local vertical = dy > 0 and "down" or "up"
-  local order = math.abs(dx) >= math.abs(dy) and {horizontal, vertical} or {vertical, horizontal}
-  local links = self.cells[player.cell].links
-  for _, name in ipairs(order) do
-    if links[name] and (name == horizontal and math.abs(dx) or math.abs(dy)) > 0.3 then return name end
+function Board:linked(a, b)
+  if a == b then return true end
+  for _, id in pairs(self.cells[a].links) do
+    if id == b then return true end
   end
+  return false
 end
 
-function Board:paint_at(x, y, radius, amount)
+function Board:paint_at(x, y, radius, amount, from_cell)
   for row = math.max(1, math.floor(y - radius)), math.min(self.rows, math.ceil(y + radius)) do
     for column = math.max(1, math.floor(x - radius)), math.min(self.columns, math.ceil(x + radius)) do
       local tile = self.tiles[(row - 1) * self.columns + column - 1]
       local distance = math.sqrt((column - x) ^ 2 + (row - y) ^ 2)
       if not tile.done and distance <= radius then
-        tile.paint = tile.paint + amount * (1 - 0.55 * distance / (radius + 0.5))
+        local rate = from_cell and (self:linked(from_cell, tile.id) and PATH_BONUS or OFF_PATH) or 1
+        tile.paint = tile.paint + amount * rate * (1 - 0.55 * distance / (radius + 0.5))
         if tile.paint >= 1 then self:finish_tile(tile) end
       end
     end
@@ -188,14 +183,18 @@ function Board:update(dt)
   self.combo_timer = math.max(0, self.combo_timer - dt)
 
   local player = self.player
+  local blend = 1 - math.exp(-ACCELERATION * dt)
+  player.vx = player.vx + (self.input_x * PLAYER_SPEED - player.vx) * blend
+  player.vy = player.vy + (self.input_y * PLAYER_SPEED - player.vy) * blend
+  player.x = math.max(1, math.min(self.columns, player.x + player.vx * dt))
+  player.y = math.max(1, math.min(self.rows, player.y + player.vy * dt))
+  player.moving = math.abs(player.vx) + math.abs(player.vy) > 0.4
   if player.moving then
-    player.t = math.min(1, player.t + dt / STEP_DURATION)
-    local target = self.cells[player.target]
-    player.x = player.from_x + (target.column - player.from_x) * player.t
-    player.y = player.from_y + (target.row - player.from_y) * player.t
-    if player.t >= 1 then player.cell, player.moving = player.target, false end
+    if math.abs(player.vx) > math.abs(player.vy) then player.facing = player.vx > 0 and "right" or "left"
+    else player.facing = player.vy > 0 and "down" or "up" end
   end
-  self:paint_at(player.x, player.y, self:radius(), dt * PAINT_RATE)
+  player.cell = (math.floor(player.y + 0.5) - 1) * self.columns + math.floor(player.x + 0.5) - 1
+  self:paint_at(player.x, player.y, self:radius(), dt * PAINT_RATE, player.cell)
 
   for _, body in ipairs(self.wanderers) do
     advance(self.rng, self.cells, body, dt)
