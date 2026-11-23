@@ -1,5 +1,0 @@
-[
-  {"rows":3,"columns":4,"levels":1,"seed":123,"algo":"dfs","output":"b64","distances":true},
-  {"rows":5,"columns":30,"levels":1,"seed":456,"algo":"prims","output":"b64","distances":true},
-  {"rows":2,"columns":4,"levels":1,"seed":789,"algo":"binary_tree","output":"b64","distances":true}
-]

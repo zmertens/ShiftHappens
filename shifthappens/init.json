@@ -1,35 +1,12 @@
 {
-    "audio_volume": 40,
-    "auto_run": false,
+    "audio_volume": 50,
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
-    "book_abilities": {"0": "shield", "9": "speed", "18": "surge", "27": "shield", "36": "speed", "45": "surge"},
+    "boink": "SoundFX/boink.ogg",
     "cheese_spritesheet": "Sprites/materials1.png",
-    "commentary": ["that's a nope rope,", "snaek!", "shift happens", "keep going!", "found a good book", "give a mouse a cookie...", "nice, cheese"],
-    "fire_spritesheet": "Sprites/explosion_atlas_512x512.png",
     "fonts": ["Fonts/DMSans.ttf", "Fonts/Karla-Regular.ttf"],
-    "game_details": ["Iterate and catch mice, collect books, and shift happens\n", "games,puzzles,mazes,lua,love2d\n"],
-    "maze_file": "mazes.json",
     "mouse_spritesheet": "Sprites/mouse.png",
-    "music": ["SoundFX/Abstract and Strange Drum Loop #5.ogg", "SoundFX/Industrial Techno #1 (looped).ogg"],
-    "particle_textures": ["Sprites/27_ShieldElectric45Green.png"],
-    "platform_movement": true,
-    "players": ["Players/warrior_m.png",
-        "Players/mage_f.png",
-        "Players/ranger_m.png",
-        "Players/healer_f.png"
-    ],
-    "scores": "scores.json",
-    "show_tile_walls": false,
-    "shaders": {
-        "blur": ["blur.vs.glsl", "blur.fs.glsl"],
-        "edge_detection": ["edge_detection.vs.glsl", "edge_detection.fs.glsl"],
-        "parallax": ["parallax.vs.glsl", "parallax.fs.glsl"],
-        "spritebatch": ["spritebatch.vs.glsl", "spritebatch.fs.glsl"],
-        "pixelate": ["pixelate.vs.glsl", "pixelate.fs.glsl"],
-        "wave": ["wave.vs.glsl", "wave.fs.glsl"],
-        "particles": ["particles.vs.glsl", "particles.fs.glsl"]
-    },
-    "snake_spritesheet": "Sprites/snake spritesheet calciumtrice.png",
-    "soundfx": ["SoundFX/boink.ogg"],
-    "tutorial_hell_enabled": true
+    "music": "SoundFX/Abstract and Strange Drum Loop #5.ogg",
+    "player": "Players/mage_f.png",
+    "shader": "Shaders/diorama.fs.glsl",
+    "snake_spritesheet": "Sprites/snake spritesheet calciumtrice.png"
 }

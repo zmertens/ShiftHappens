@@ -4,34 +4,29 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 # Game
 
-A 2D incremental points game where you follow a friendly mouse over maze-like levels and dodge snakes.
-Collect books and gain abilities. Snatch the cheese to store a checkpoint.
-Avoid snakes along the way.
-An animated fire swarm follows the player and intensifies as their current points approach the run's target (this does not penalize the player's points).
+A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of
+covered paper tiles. Walk the maze paths with your painter to uncover tiles; a fully painted
+tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the
+scale as you chain tiles together.
 
-**Shift** forward and backwards to new and exciting cheeses.
+Hidden under some tiles are **books** (+50) and **snakes** (+25) that slither off to wander the maze.
+One special tile hides a **cheese** (+100) that wakes a **mouse**, which wanders the maze and helps paint.
+Painting every tile completes the diorama (+200) and starts a larger one.
+Score only tracks your progress; there is no losing and nothing is saved.
 
-The [Input Controls](#input-events) are listed below. The game contains an `init.json` in addition to `conf.lua` for adding start-up configurations.
+**Shift** the brush: Shift grows the painting radius and Ctrl shrinks it. A larger brush
+covers more tiles but paints the outer ones more slowly.
 
-A brief example of the `init.json` fields:
+The game reads start-up options from `init.json` (volume, sprite sheets, music, shader) in addition to `conf.lua`:
 ```json
 {
-    "audio_volume": 40,
-    "auto_run": false,
+    "audio_volume": 50,
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
-    "cheese_spritesheet": "Sprites/materials1.png",
-    "game_details": ["Iterate and catch mice, collect books, and shift happens\n", "games,puzzles,mazes,lua,love2d\n"],
-    "players": ["Players/warrior_m.png",
-        "Players/mage_f.png",
-        "Players/ranger_m.png",
-        "Players/healer_f.png"
-    ],
-    "scores": "scores.json",
-    "tutorial_hell_enabled": true
+    "mouse_spritesheet": "Sprites/mouse.png",
+    "player": "Players/mage_f.png",
+    "shader": "Shaders/diorama.fs.glsl"
 }
 ```
-
-The `tutorial_hell_enabled` is an automated walkthrough of how the game is played. Disabling at startup means the player always receives a `W` or `L` after a game; where enabling it starts a game with endless levels and no scoring.
 
 ## Requirements
 
@@ -60,8 +55,9 @@ In VS Code, run the **Run Shift Happens** task or press F5 with **Shift Happens
 (DEBUG)** selected. Both configure and build LÖVE first. The launch configuration
 uses the native C++ debugger; it does not provide Lua breakpoints.
 
-The game uses LuaJIT FFI to load `extlibs\maze.dll`, so the run configurations
-add `extlibs` to `PATH`. Keep the DLL compatible with the x64 build.
+The game optionally uses LuaJIT FFI to load `extlibs\maze.dll`, so the run configurations
+add `extlibs` to `PATH`. Keep the DLL compatible with the x64 build; without it the game
+falls back to a Lua maze generator.
 
 Run the game regression tests with the same runtime:
 
@@ -90,8 +86,8 @@ contents of `shifthappens` at its root.
 
 `shifthappens\conf.lua` sets the LÖVE 12.0 compatibility version, save identity,
 and window title. It otherwise retains LÖVE's default window settings. The
-archive is not fused into the executable and is not portable by itself because
-the game requires the Windows Maze DLL.
+archive is not fused into the executable and is not portable by itself unless the
+Maze DLL is alongside it (otherwise the Lua maze fallback is used).
 
 The build disables FreeType's optional bzip2, Brotli, PNG, and HarfBuzz integrations to
 avoid linking libraries from unrelated local toolchains. LÖVE's own bundled
@@ -99,139 +95,35 @@ HarfBuzz text-shaping library remains enabled.
 
 ## Input Events
 
-Touch Event - Short press = 1 second <br />
-Touch Event - Long press = 3 seconds <br />
-
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
-| Book ability | B | B | N / A | Long press (and release to activate) |
-| Fullscreen Enter/Exit | F | N / A | N / A | N / A |
-| Move | W / A / S / D and Arrow keys | Joystick | N / A | N / A |
-| Select | Enter | A | Left-click menu option | Short press |
-| Shift - Return to previous cheese | Shift L / R | X / Y | N / A | Horizontal swipe (3-finger) |
-| Jump | Space | A | N / A | N / A |
-| Rotate level view | Q / E | LB / RB | Scroll wheel | N / A |
-| Pause/Resume | Ctrl / Esc | Start | N / A | Swipe upwards from bottom (3-finger) |
+| Walk the maze | W / A / S / D, arrows | D-pad / left stick | Hold left button toward a spot | Drag toward a spot |
+| Bigger brush (shift up) | Shift, E | Y / RB | Wheel up | Double tap (cycles sizes) |
+| Smaller brush (shift down) | Ctrl, Q | X / LB | Wheel down | Double tap (cycles sizes) |
+| Pause / resume | Esc, P | Start | N / A | 3-finger swipe up |
+| New maze (while paused) | R | N / A | N / A | N / A |
+| Fullscreen | F | N / A | N / A | N / A |
 
-Note that the `init.json` file contains a configurable field (boolean) called, "auto_run".
+## Mazes
 
-### Games, Levels and Incremental Difficulty
-
-Levels are generated using the included `maze` library.
-The levels are connected seamlessly and the player can wrap through levels until the meet the necessary point level to win a Game.
-For example, the first game requires 1000 points and has two levels.
-The player obtains only 100 points in the first level and 800 points in the second level; then the player repeats levels one and maybe level two until they reach the extra 100 points to beat the game.
-The amount of points in a level, and the required goal points is chosen randomly with incremental sizes to match difficulty.
-
-Wins and losses are stored as a string of `W` or `L` until the player chooses to exit the game, and then the scores are written to a file - [scoring](#scoreboards-and-persistence).
-
-
-### Generating a Level from a Maze
-
-```lua
-local res = maze("-r 8 -c 8 --seed=19937 --distances -o result.txt")
-```
-
-This could be a `result.txt` output:
+Levels use the native `maze` library (`extlibs\maze.dll`) through LuaJIT FFI when it can be
+loaded, and fall back to an equivalent Lua recursive-backtracker otherwise, so the game also
+runs on platforms without the DLL. Output of the native library looks like:
 
 ```txt
-+---+---+---+---+---+---+---+---+
-| 0   1   2   3   4   5   6   7 |
-+   +   +---+   +   +   +---+   +
-| 1 | 2 | 5   4 | 5 | 6 | 9   8 |
-+   +   +---+   +   +---+---+   +
-| 2 | 3 | 6   5 | 6 | B   A   9 |
-+   +   +   +---+---+   +   +   +
-| 3 | 4 | 7 | E   D   C | B | A |
-+   +   +---+---+---+   +   +   +
-| 4 | 5 | G   F   E   D | C | B |
-+   +---+   +   +---+   +   +   +
-| 5 | I   H | G | F   E | D | C |
-+---+   +---+---+---+---+---+   +
-| K   J | I   H   G   F   E   D |
-+---+---+---+---+---+   +---+   +
-| L   K   J   I   H   G | F   E |
-+---+---+---+---+---+---+---+---+
++---+---+---+---+
+| 0   1   2   3 |
++   +   +---+   +
+| 1 | 2 | 5   4 |
++---+---+---+---+
 ```
 
-Using the `--mask` parameter allows for blocking-out cells and thus more level design control.
+## Code Map
 
-```
-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-X..........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-X................XXXXXXXXXXXXXXXXX..XXXXXXXXXXXXXXXXXXXXXXXXXXX
-X......................XXX..........XXXXXXXXXXXXXXXXXXXXXXXXXXX
-X............................XXX....XXXXXXXXXXXXXXX..........XX
-X.........XXXXXXXXX.......XXXXXXX..........XXXX.......XXXX...XX
-X.............XXX............XXXX..........XXXX...XXXXXXXXXXXXX
-X......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX..............XXXXXXXXXXX
-X............XXXXXXXXXXXXXXXXXXXXXXXXXXXXX..................XXX
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX...XX............X
-X.........XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX....XXX..........X
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
-X................XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.....X
-X.....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX......X
-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-```
-
-The mask conventions are *X* is an unlinked cell (one that has no neighbors), and *.* represents a linkable and traversable cell for the player. Note that the text has to be rectangular in area.
-
-### Point System
-
-Players gain points by iterating over cells on the golden path, and a cheese, a mouse, or a book cell also gives points.
-Gaining points adds particles to the trailing particles on the player.
-Players lose points when hitting a snake or flying off a level.
-Additionally, players can shift to return to the last cheese or starting cell, which also gives a few points.
-
-| Event | Points |
+| File | Role |
 | --- | --- |
-| Book collected | +512 |
-| Cheese collected | +256 |
-| Golden path cell | +16 |
-| Mouse caught | +1024 |
-| Snake bite | -2048 |
-| Game win | +4096 |
-| Shift | +8 |
-
-When a player reaches a sub-zero point threshold their points reset with an automated shift and a new set of levels and a new game.
-
-### Scoreboards and Persistence
-
-The `scoring.lua` file handles writing persistence of scores using JSON format:
-
-```json
-[
-  {
-    "game_points_required": 1000,
-    "maze_arguments": "-r 10 -c 10 -l 2 -a dfs -s 42 -o b64",
-    "score": "W"
-  },
-  {
-    "game_points_required": 2000,
-    "maze_arguments": "-r 20 -c 20 -l 4 -a sidewinder -s 64 -o b64",
-    "score": "W"
-  },
-  {
-    "game_points_required": 3000,
-    "maze_arguments": "-r 30 -c 30 -l 6 -a binary_tree -s 42 -o b64",
-    "score": "L"
-  },
-  {
-    "game_points_required": 4000,
-    "maze_arguments": "-r 40 -c 40 -l 8 -a prims -s 42 -o b64",
-    "score": ""
-  }
-]
-```
-Note the last game's score is an empty string, which means the game did not complete when exiting the app.
-
----
-
-### Graphics and Effects
-
-The decorative background is not traversable.
-It is generated once per application and cached as a texture. It stays unchanged through new games, checkpoint shifts, and loss recovery, including window resizing.
-Two faint depth layers follow player movement with smoothed parallax; it settles when standing still and freezes while paused.
-The foreground board is slightly translucent so the pattern remains visible beneath it and in the margins.
-Background geometry has no effect on movement or scoring.
-Tune the artwork in `shifthappens\background.lua` and depth offsets in `shifthappens\Shaders\background.fs.glsl`.
+| `board.lua` | Pure game model: tiles, painting, brush radius, hidden contents, wandering mouse/snakes |
+| `level.lua`, `maze.lua` | Maze generation (native library or Lua fallback) |
+| `game.lua` | LÖVE glue: input, layout, drawing, event feedback |
+| `tween.lua`, `effects.lua`, `audio.lua` | Easing, particles/text/shake, synthesized chimes |
+| `Shaders/diorama.fs.glsl` | Warm grade, vignette, completion ripple |

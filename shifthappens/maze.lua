@@ -1,13 +1,15 @@
-local ffi = require("ffi")
+-- Optional FFI binding to the native maze generator. Returns nil when LuaJIT's
+-- ffi or the library is unavailable; level.lua then uses its Lua generator.
+local ok, ffi = pcall(require, "ffi")
+if not ok then return nil end
 
-ffi.cdef[[
-  char *maze(const char *args);
-  void maze_free(char *s);
-  int get_int(int low, int high);
-  float get_float(float low, float high);
-  void seed(unsigned long long s);
-  char *version();
-]]
+local loaded, library = pcall(function()
+  ffi.cdef[[
+    char *maze(const char *args);
+    void maze_free(char *s);
+  ]]
+  return ffi.load("maze")
+end)
 
--- Generation and gameplay share the DLL's process-wide RNG.
-return ffi.load("maze")
+if not loaded then return nil end
+return {ffi = ffi, lib = library}
