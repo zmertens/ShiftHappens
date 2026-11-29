@@ -1,3 +1,28 @@
+--[[
+Game orchestrates the playable LÖVE scene. It owns the current Board, translates
+keyboard/gamepad/pointer input into movement and brush-size changes, advances
+audio/animation/effect state, and renders the board, characters, HUD, and shader.
+
+Main lifecycle:
+  love.load -> Game.new -> read_config/load assets -> next_level -> Board.new
+                                               -> update_layout
+  love.update -> Game:update -> input_vector -> Board:steer -> Board:update
+                            -> Tween/Effects/Audio:update
+  love.draw -> Game:draw -> draw_scene -> draw_bridges/draw_tile/collect_items
+                         -> draw_hud -> shader/fade/pause overlays
+  love.resize -> update_layout
+
+Board and level events:
+  Board on_event callback -> Game:on_event -> Audio/Effects/Tween
+  Board level event -> complete_timer -> Game:update -> next_level
+
+Input flow:
+  key/gamepad/wheel -> change_radius -> Board:shift
+  key/gamepad pause -> toggle_pause
+  mouse/touch -> pointer -> input_vector -> Board:steer
+  paused R key -> new_maze -> next_level
+]]
+
 local json = require("json")
 local Board = require("board")
 local Effects = require("effects")
