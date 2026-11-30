@@ -18,6 +18,24 @@ function Effects:burst(x, y, color, count, speed)
       life = 0.6 + math.random() * 0.5, age = 0, size = 2 + math.random() * 3, color = color,
     }
   end
+
+end
+
+function Effects:flame_burst(x, y, width, intensity)
+  local count = 12 + math.floor(18 * intensity)
+  for _ = 1, count do
+    if #self.particles >= MAX_PARTICLES then return end
+    local heat = math.random()
+    self.particles[#self.particles + 1] = {
+      x = x - math.random() * width, y = y + math.random() * 8,
+      vx = (math.random() * 2 - 1) * 24,
+      vy = -(55 + math.random() * 95),
+      gravity = -18,
+      life = 0.35 + math.random() * 0.55, age = 0,
+      size = 2 + math.random() * 4,
+      color = {1, 0.2 + heat * 0.65, 0.04},
+    }
+  end
 end
 
 function Effects:text(text, x, y, color)
@@ -44,7 +62,7 @@ function Effects:update(dt)
   for index = #self.particles, 1, -1 do
     local p = self.particles[index]
     p.age = p.age + dt
-    p.vy = p.vy + 160 * dt
+    p.vy = p.vy + (p.gravity or 160) * dt
     p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
     if p.age >= p.life then table.remove(self.particles, index) end
   end

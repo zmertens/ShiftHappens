@@ -27,12 +27,14 @@ Changing the radius of the brush size also modifies points awarded (larger radii
 
 # Configuration
 
-The game reads start-up options from `init.json` (volume, sprite sheets, music, shader) in addition to `conf.lua`:
+The game reads start-up options from `init.json` (volume, brush radii, sprite sheets, music, shaders) in addition to `conf.lua`:
 ```json
 {
     "audio_volume": 50,
+    "brush_radii": [0.5, 1.5, 2.5, 3.5],
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
     "mouse_spritesheet": "Sprites/mouse.png",
+    "flame_shader": "Shaders/flame.fs.glsl",
     "player": "Players/mage_f.png",
     "shader": "Shaders/diorama.fs.glsl"
 }
@@ -107,10 +109,17 @@ HarfBuzz text-shaping library remains enabled.
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
 | Move player | W / A / S / D, arrows | D-pad / left stick | Hold left button and guide player | Drag to glide toward your finger |
-| Shift brush | Shift L/R | Y / RB | Wheel up | Pinch-in |
+| Shift Up | Shift L/R | Y / RB | Wheel up | Pinch-in |
 | Pause / resume | P | Start | N / A | 3-finger swipe up |
 | Book power | B | R-trigger | Right click | Double tap |
 | Fullscreen | F | N / A | N / A | N / A |
+
+Each Shift Up advances through the configured brush radii and adds an equal
+share of completion to the flame bar at the bottom of the screen. It also
+reveals previously unpainted tiles outside the active brush circle so the board
+visually reflects that progress. Painting and shifting contribute to the same
+progress; when it reaches maximum, the diorama uses the normal completion
+transition.
 
 ## Mazes
 
