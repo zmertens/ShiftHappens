@@ -4,25 +4,37 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 # Game
 
-A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of
-covered paper tiles. Glide your painter anywhere on the board to uncover tiles; tiles linked by maze paths paint faster. A fully painted
-tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the
-scale as you chain tiles together.
+A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of covered paper tiles. Glide your painter anywhere on the board to uncover tiles; completing hidden sub-paths will trigger unique visual effects and awards points. A fully painted tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the scale as you chain tiles together.
 
-Hidden under some tiles are **books** (+50) and **snakes** (+25) that slither off to wander the maze.
-One special tile hides a **cheese** (+100) that wakes a **mouse**, which wanders the maze and helps paint.
-Painting every tile completes the diorama (+200) and starts a larger one.
-Score only tracks your progress; there is no losing and nothing is saved.
+Hidden under some tiles are **books** which provide special abilities like speed boost and teleport. **snakes** that slither off to wander the maze.
+One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
-**Shift** the brush: Shift grows the painting radius and Ctrl shrinks it. A larger brush
-covers more tiles but paints the outer ones more slowly.
+Painting every tile completes the diorama and starts a larger one.
+Score only tracks your progress; there is no losing. Progress is written
+into a JSON file which can also be modified to customize gameplay.
 
-The game reads start-up options from `init.json` (volume, sprite sheets, music, shader) in addition to `conf.lua`:
+Changing the radius of the brush size also modifies points awarded (larger radii will award less points since tile painting is done faster).
+
+## Scoring
+
+| Action | Points +/- | Desc |
+| --- | --- | --- |
+| Activate Book | +25 | Active most recently discovered book power |
+| Book | +200 | Read a book and gain knowledge |
+| Cheese | +100 | Get the cheese |
+| Paint | +1 (times the brush size radius in meters) | Paint a new tile layer |
+| Snake! | -5 | Snake scares you |
+
+# Configuration
+
+The game reads start-up options from `init.json` (volume, brush radii, sprite sheets, music, shaders) in addition to `conf.lua`:
 ```json
 {
     "audio_volume": 50,
+    "brush_radii": [0.5, 1.5, 2.5, 3.5],
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
     "mouse_spritesheet": "Sprites/mouse.png",
+    "flame_shader": "Shaders/flame.fs.glsl",
     "player": "Players/mage_f.png",
     "shader": "Shaders/diorama.fs.glsl"
 }
@@ -55,9 +67,8 @@ In VS Code, run the **Run Shift Happens** task or press F5 with **Shift Happens
 (DEBUG)** selected. Both configure and build LÖVE first. The launch configuration
 uses the native C++ debugger; it does not provide Lua breakpoints.
 
-The game optionally uses LuaJIT FFI to load `extlibs\maze.dll`, so the run configurations
-add `extlibs` to `PATH`. Keep the DLL compatible with the x64 build; without it the game
-falls back to a Lua maze generator.
+The game optionally uses LuaJIT FFI to load `extlibs\maze` as a DLL or shared-object file, so the run configurations
+add `extlibs` to `PATH`. Keep the DLL compatible with the x64 build; without it the game falls back to a Lua maze generator.
 
 Run the game regression tests with the same runtime:
 
@@ -93,22 +104,26 @@ The build disables FreeType's optional bzip2, Brotli, PNG, and HarfBuzz integrat
 avoid linking libraries from unrelated local toolchains. LÖVE's own bundled
 HarfBuzz text-shaping library remains enabled.
 
-## Input Events
+# Input Events
 
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
-| Move freely | W / A / S / D, arrows | D-pad / left stick | Hold left button to glide toward the pointer | Drag to glide toward your finger |
-| Bigger brush (shift up) | Shift, E | Y / RB | Wheel up | Double tap (cycles sizes) |
-| Smaller brush (shift down) | Ctrl, Q | X / LB | Wheel down | Double tap (cycles sizes) |
-| Pause / resume | Esc, P | Start | N / A | 3-finger swipe up |
-| New maze (while paused) | R | N / A | N / A | N / A |
+| Move player | W / A / S / D, arrows | D-pad / left stick | Hold left button and guide player | Drag to glide toward your finger |
+| Shift Up | Shift L/R | Y / RB | Wheel up | Pinch-in |
+| Pause / resume | P | Start | N / A | 3-finger swipe up |
+| Book power | B | R-trigger | Right click | Double tap |
 | Fullscreen | F | N / A | N / A | N / A |
+
+Each Shift Up advances through the configured brush radii and adds an equal
+share of completion to the flame bar at the bottom of the screen. It also
+reveals previously unpainted tiles outside the active brush circle so the board
+visually reflects that progress. Painting and shifting contribute to the same
+progress; when it reaches maximum, the diorama uses the normal completion
+transition.
 
 ## Mazes
 
-Levels use the native `maze` library (`extlibs\maze.dll`) through LuaJIT FFI when it can be
-loaded, and fall back to an equivalent Lua recursive-backtracker otherwise, so the game also
-runs on platforms without the DLL. Output of the native library looks like:
+Levels are generating with the native `maze` library (`extlibs\maze.dll`) through LuaJIT FFI when it can be loaded. Output of the native library looks like:
 
 ```txt
 +---+---+---+---+
@@ -117,13 +132,3 @@ runs on platforms without the DLL. Output of the native library looks like:
 | 1 | 2 | 5   4 |
 +---+---+---+---+
 ```
-
-## Code Map
-
-| File | Role |
-| --- | --- |
-| `board.lua` | Pure game model: tiles, painting, brush radius, hidden contents, wandering mouse/snakes |
-| `level.lua`, `maze.lua` | Maze generation (native library or Lua fallback) |
-| `game.lua` | LÖVE glue: input, layout, drawing, event feedback |
-| `tween.lua`, `effects.lua`, `audio.lua` | Easing, particles/text/shake, synthesized chimes |
-| `Shaders/diorama.fs.glsl` | Warm grade, vignette, completion ripple |

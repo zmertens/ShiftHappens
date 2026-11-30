@@ -1,3 +1,28 @@
+--[[
+Game orchestrates the playable LÖVE scene. It owns the current Board, translates
+keyboard/gamepad/pointer input into movement and Shift progression, advances
+audio/animation/effect state, and renders the board, characters, HUD, and shader.
+
+Main lifecycle:
+  love.load -> Game.new -> read_config/load assets -> next_level -> Board.new
+                                               -> update_layout
+  love.update -> Game:update -> input_vector -> Board:steer -> Board:update
+                            -> Tween/Effects/Audio:update
+  love.draw -> Game:draw -> draw_scene -> draw_bridges/draw_tile/collect_items
+                         -> draw_hud -> shader/fade/pause overlays
+  love.resize -> update_layout
+
+Board and level events:
+  Board on_event callback -> Game:on_event -> Audio/Effects/Tween
+  Board level event -> complete_timer -> Game:update -> next_level
+
+Input flow:
+  key/gamepad/wheel/pinch -> shift_up -> Board:shift
+  key/gamepad pause -> toggle_pause
+  mouse/touch -> pointer -> input_vector -> Board:steer
+  paused R key -> new_maze -> next_level
+]]
+
 local json = require("json")
 local Board = require("board")
 local Effects = require("effects")
@@ -63,10 +88,10 @@ function Game.new(config_override)
   local self = setmetatable({}, Game)
   self.config = config_override or read_config()
   self.seed = self.config.seed or love.math.random(1, 1000000)
-  self.level_number, self.score, self.radius_index = 0, 0, 2
+  self.level_number, self.score = 0, 0
   self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
   self.paused, self.hint_time = false, 9
-  self.pointer, self.touches, self.last_tap = nil, {}, -1
+  self.pointer, self.touches = nil, {}
   self.tweens, self.effects = Tween.new(), Effects.new()
 
   self.font = love.graphics.newFont(self.config.fonts[1], 16)
@@ -91,6 +116,11 @@ function Game.new(config_override)
     return love.graphics.newShader(assert(love.filesystem.read(self.config.shader)))
   end)
   self.shader = ok and shader or nil
+  local flame_source, flame_error = love.filesystem.read(self.config.flame_shader)
+  assert(flame_source, "Unable to read flame shader: " .. tostring(flame_error))
+  local flame_ok, flame_shader = pcall(love.graphics.newShader, flame_source)
+  assert(flame_ok, "Unable to compile flame shader: " .. tostring(flame_shader))
+  self.flame_shader = flame_shader
   self.audio = Audio.new({audio_volume = self.config.audio_volume,
     boink = self.config.boink, music = self.config.music})
 
@@ -105,7 +135,7 @@ function Game:next_level()
     rows = rows, columns = rows + 2,
     seed = self.seed + self.level_number * 7919,
     score = self.board and self.board.score or 0,
-    radius_index = self.board and self.board.radius_index or 2,
+    brush_radii = self.config.brush_radii,
     on_event = function(...) self:on_event(...) end,
   })
   self.complete_timer = nil
@@ -116,11 +146,13 @@ function Game:update_layout()
   local width, height = love.graphics.getDimensions()
   local board = self.board
   local top = 56
-  local tile = math.floor(math.min(width * 0.92 / board.columns, (height - top - 30) / board.rows, 72))
+  local bottom = 96
+  local available_height = height - top - bottom
+  local tile = math.floor(math.min(width * 0.92 / board.columns, available_height / board.rows, 72))
   self.layout = {
     tile = tile, gap = math.max(3, math.floor(tile * 0.16)), depth = math.max(3, tile * 0.14),
     ox = math.floor((width - tile * board.columns) / 2),
-    oy = math.floor(top + (height - top - tile * board.rows) / 2 - 6),
+    oy = math.floor(top + (available_height - tile * board.rows) / 2),
   }
   if not self.canvas or self.canvas:getWidth() ~= width or self.canvas:getHeight() ~= height then
     self.canvas = love.graphics.newCanvas(width, height)
@@ -170,12 +202,24 @@ function Game:on_event(name, tile, combo)
   end
 end
 
-function Game:change_radius(delta)
-  if self.board:shift(delta) then
+function Game:progress_bar_bounds()
+  local width = love.graphics.getWidth()
+  local board_width = self.layout.tile * self.board.columns
+  local board_bottom = self.layout.oy + self.layout.tile * self.board.rows
+  local bar_w = math.min(520, width * 0.62, board_width)
+  return math.floor((width - bar_w) / 2), board_bottom + 16, bar_w, 28
+end
+
+function Game:shift_up()
+  if self.board:shift() then
     self.audio:play("shift", self.board.radius_index)
     self.hint_time = 0
     local x, y = self:grid_to_pixel(self.board.player.x, self.board.player.y)
     self.effects:burst(x, y, {1, 1, 1}, 8, 60)
+    local bar_x, bar_y, bar_w = self:progress_bar_bounds()
+    local progress = self.board:progress()
+    self.effects:flame_burst(bar_x + bar_w * progress, bar_y + 18,
+      math.max(16, bar_w * progress), progress)
   end
 end
 
@@ -377,20 +421,31 @@ function Game:draw_hud()
   love.graphics.setFont(self.font)
   love.graphics.print(("Diorama %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
 
-  local bar_w = math.min(260, width * 0.4)
+  local bar_x, bar_y, bar_w, bar_h = self:progress_bar_bounds()
+  local progress = board:progress()
   love.graphics.setColor(0.3, 0.17, 0.22, 0.25)
-  rounded(width - bar_w - 16, 22, bar_w, 12, 6)
-  love.graphics.setColor(0.98, 0.55, 0.45)
-  rounded(width - bar_w - 16, 22, math.max(12, bar_w * board.painted / board.total), 12, 6)
-  for dot = 1, #Board.RADII do
-    love.graphics.setColor(0.3, 0.17, 0.22, dot <= board.radius_index and 0.9 or 0.25)
-    love.graphics.circle("fill", width - bar_w - 16 + (dot - 1) * 16 + 6, 46, 5)
+  rounded(bar_x, bar_y, bar_w, bar_h, 8)
+  if progress > 0 then
+    love.graphics.setShader(self.flame_shader)
+    self.flame_shader:send("time", self.time)
+    self.flame_shader:send("intensity", progress)
+    self.flame_shader:send("bar_origin", {bar_x, bar_y})
+    self.flame_shader:send("bar_size", {bar_w, bar_h})
+    love.graphics.setColor(1, 1, 1, 1)
+    rounded(bar_x, bar_y, math.max(8, bar_w * progress), bar_h, 8)
+    love.graphics.setShader()
+  end
+  local shift_steps = math.max(1, #board.radii - 1)
+  for step = 1, shift_steps do
+    local x = bar_x + bar_w * step / shift_steps
+    love.graphics.setColor(1, 0.9, 0.65, step < shift_steps and 0.5 or 0.9)
+    love.graphics.rectangle("fill", x - 1, bar_y + 4, 2, bar_h - 8)
   end
 
   if self.hint_time > 0 then
     love.graphics.setColor(0.3, 0.17, 0.22, math.min(1, self.hint_time))
-    love.graphics.printf("Move to paint tiles (paths paint faster)  ·  Shift: bigger brush  ·  Ctrl: smaller  ·  Esc: pause",
-      0, height - 26, width, "center")
+    love.graphics.printf("Move to paint  ·  Shift: feed the flame  ·  Esc: pause",
+      0, bar_y + bar_h + 6, width, "center")
   end
   if self.complete_timer then
     love.graphics.setFont(self.big_font)
@@ -459,9 +514,7 @@ function Game:keypressed(key)
   elseif self.paused then
     if key == "r" then self:new_maze() self:toggle_pause() end
   elseif key == "lshift" or key == "rshift" or key == "e" then
-    self:change_radius(1)
-  elseif key == "lctrl" or key == "rctrl" or key == "q" then
-    self:change_radius(-1)
+    self:shift_up()
   end
 end
 
@@ -469,14 +522,12 @@ function Game:gamepadpressed(button)
   if button == "start" then
     self:toggle_pause()
   elseif button == "y" or button == "rightshoulder" then
-    self:change_radius(1)
-  elseif button == "x" or button == "leftshoulder" then
-    self:change_radius(-1)
+    self:shift_up()
   end
 end
 
 function Game:wheelmoved(_, dy)
-  if dy ~= 0 then self:change_radius(dy > 0 and 1 or -1) end
+  if dy > 0 then self:shift_up() end
 end
 
 function Game:mousepressed(x, y, button, istouch)
@@ -492,26 +543,29 @@ function Game:mousereleased(button, istouch)
 end
 
 function Game:touchpressed(id, x, y)
-  local count = 0
-  for _ in pairs(self.touches) do count = count + 1 end
-  self.touches[id] = {start_y = y}
+  self.touches[id] = {start_x = x, start_y = y, x = x, y = y}
   self.pointer = {x = x, y = y}
-  -- A quick double tap cycles the brush size.
-  if count == 0 then
-    if self.time - self.last_tap < 0.3 then self.board:cycle_radius() end
-    self.last_tap = self.time
-  end
 end
 
 function Game:touchmoved(id, x, y)
   local touch = self.touches[id]
   if not touch then return end
-  touch.y = y
+  touch.x, touch.y = x, y
   self.pointer = {x = x, y = y}
-  local count, raised = 0, true
+  local count, raised, first, second = 0, true
   for _, other in pairs(self.touches) do
     count = count + 1
     raised = raised and other.y and other.y < other.start_y - love.graphics.getHeight() * 0.1
+    if not first then first = other elseif not second then second = other end
+  end
+  if count == 2 and not first.shifted and not second.shifted then
+    local start_distance = math.sqrt((first.start_x - second.start_x) ^ 2
+      + (first.start_y - second.start_y) ^ 2)
+    local distance = math.sqrt((first.x - second.x) ^ 2 + (first.y - second.y) ^ 2)
+    if start_distance > 0 and distance < start_distance * 0.8 then
+      first.shifted, second.shifted = true, true
+      self:shift_up()
+    end
   end
   -- Three fingers swiping up pause the game.
   if count >= 3 and raised and not self.paused then

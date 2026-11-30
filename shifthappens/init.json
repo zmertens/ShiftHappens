@@ -1,9 +1,11 @@
 {
     "audio_volume": 50,
+    "brush_radii": [0.5, 1.5, 2.5, 3.5],
     "books": "TinyTomes/TinyTomes_Atlas_16x16.png",
     "boink": "SoundFX/boink.ogg",
     "cheese_spritesheet": "Sprites/materials1.png",
     "fonts": ["Fonts/DMSans.ttf", "Fonts/Karla-Regular.ttf"],
+    "flame_shader": "Shaders/flame.fs.glsl",
     "mouse_spritesheet": "Sprites/mouse.png",
     "music": "SoundFX/Abstract and Strange Drum Loop #5.ogg",
     "player": "Players/mage_f.png",

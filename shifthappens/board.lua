@@ -7,9 +7,7 @@ local Tween = require("tween")
 local Board = {}
 Board.__index = Board
 
--- Brush radius in tiles for each shift level. Larger brushes cover more ground
--- but paint the outer tiles more slowly.
-Board.RADII = {0.5, 1.5, 2.5, 3.5}
+Board.DEFAULT_RADII = {0.5, 1.5, 2.5, 3.5}
 Board.POINTS = {tile = 10, book = 50, snake = 25, cheese = 100, level = 200}
 Board.BOOK_COUNT = 56
 
@@ -22,6 +20,12 @@ local STEPS = {up = {-1, 0}, down = {1, 0}, left = {0, -1}, right = {0, 1}}
 local WANDER_SPEED = {mouse = 2.6, snake = 1.1}
 
 function Board.new(opts)
+  local radii = opts.brush_radii or Board.DEFAULT_RADII
+  assert(type(radii) == "table" and #radii > 0, "brush_radii must contain at least one radius")
+  for index, radius in ipairs(radii) do
+    assert(type(radius) == "number" and radius > 0,
+      ("brush_radii[%d] must be a positive number"):format(index))
+  end
   local level = Level.generate(opts.rows, opts.columns, opts.seed)
   local self = setmetatable({
     level = level,
@@ -31,7 +35,9 @@ function Board.new(opts)
     total = level.rows * level.columns,
     painted = 0,
     score = opts.score or 0,
-    radius_index = opts.radius_index or 2,
+    radii = radii,
+    radius_index = 1,
+    completion_bonus = 0,
     on_event = opts.on_event or function() end,
     tweens = Tween.new(),
     rng = Level.rng(opts.seed + 99),
@@ -68,19 +74,50 @@ function Board.new(opts)
 end
 
 function Board:radius()
-  return Board.RADII[self.radius_index]
+  return self.radii[self.radius_index]
 end
 
--- Positive grows the brush, negative shrinks it. Returns true when it changed.
-function Board:shift(delta)
-  local index = math.max(1, math.min(#Board.RADII, self.radius_index + delta))
-  if index == self.radius_index then return false end
-  self.radius_index = index
+function Board:progress()
+  return math.min(1, self.painted / self.total + self.completion_bonus)
+end
+
+function Board:finish_level(tile)
+  if self.complete then return end
+  self.complete = true
+  self:award(Board.POINTS.level)
+  self.on_event("level", tile)
+end
+
+function Board:paint_shift_tiles(target_progress)
+  local candidates = {}
+  local radius = self:radius()
+  for _, tile in pairs(self.tiles) do
+    local distance = math.sqrt((tile.column - self.player.x) ^ 2 + (tile.row - self.player.y) ^ 2)
+    if not tile.done and distance > radius then candidates[#candidates + 1] = tile end
+  end
+  for index = #candidates, 2, -1 do
+    local pick = self.rng:random(1, index)
+    candidates[index], candidates[pick] = candidates[pick], candidates[index]
+  end
+
+  local needed = math.max(0, math.ceil(target_progress * self.total - self.painted - 1e-9))
+  for index = 1, math.min(needed, #candidates) do
+    self:finish_tile(candidates[index])
+  end
+end
+
+function Board:shift()
+  if self.complete then return false end
+  local shift_steps = math.max(1, #self.radii - 1)
+  local target_progress = math.min(1, self:progress() + 1 / shift_steps)
+  self.radius_index = math.min(#self.radii, self.radius_index + 1)
+  self.completion_bonus = 0
+  self:paint_shift_tiles(target_progress)
+  self.completion_bonus = math.max(0, target_progress - self.painted / self.total)
+  if self:progress() >= 1 then
+    self:finish_level(self.tiles[self.player.cell])
+  end
   return true
-end
-
-function Board:cycle_radius()
-  self.radius_index = self.radius_index % #Board.RADII + 1
 end
 
 -- Free movement: `dx, dy` is the desired direction (each -1..1). The painter
@@ -139,11 +176,7 @@ function Board:finish_tile(tile)
     self.on_event(tile.kind, tile)
   end
 
-  if self.painted == self.total and not self.complete then
-    self.complete = true
-    self:award(Board.POINTS.level)
-    self.on_event("level", tile)
-  end
+  if self:progress() >= 1 then self:finish_level(tile) end
 end
 
 function Board:spawn_wanderer(kind, cell_id)
@@ -200,7 +233,7 @@ function Board:update(dt)
     advance(self.rng, self.cells, body, dt)
     -- The mouse is a helper: it paints the tiles it scurries across.
     if body.kind == "mouse" then
-      self:paint_at(body.x, body.y, Board.RADII[1], dt * PAINT_RATE * 0.7)
+      self:paint_at(body.x, body.y, self.radii[1], dt * PAINT_RATE * 0.7)
     end
   end
 end

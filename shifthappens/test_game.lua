@@ -1,6 +1,7 @@
 -- Run with LÖVE (`love shifthappens --test`) or plain Lua (`lua test_game.lua`
 -- from this directory). Exits 0 on success and 1 on failure.
 local Board = require("board")
+local Effects = require("effects")
 local Level = require("level")
 local Tween = require("tween")
 
@@ -24,19 +25,36 @@ local function run()
   check("every cell reachable", reached == 48)
   check("spanning tree edge count", links / 2 == 47)
 
-  local function new_board(events)
-    return Board.new({rows = 6, columns = 8, seed = 42,
+  local function new_board(events, radii)
+    return Board.new({rows = 6, columns = 8, seed = 42, brush_radii = radii,
       on_event = function(name, tile) events[#events + 1] = {name, tile} end})
   end
 
-  -- Shift changes the brush radius within bounds.
-  local board = new_board({})
-  check("starts at radius level 2", board:radius() == Board.RADII[2])
-  check("shift up", board:shift(1) and board:radius() == Board.RADII[3])
-  board:shift(10)
-  check("clamped at max", board.radius_index == #Board.RADII and not board:shift(1))
-  board:shift(-10)
-  check("clamped at min", board.radius_index == 1 and not board:shift(-1))
+  -- Shift walks configured radii and contributes guaranteed completion progress.
+  local shift_events = {}
+  local board = new_board(shift_events, {0.75, 1.5, 2.5, 3.5})
+  check("starts at first configured radius", board:radius() == 0.75)
+  check("first shift advances radius", board:shift() and board:radius() == 1.5)
+  check("first shift advances progress", math.abs(board:progress() - 1 / 3) < 1e-9)
+  check("shift paints tiles outside brush", board.painted > 0)
+  for _, tile in pairs(board.tiles) do
+    local distance = math.sqrt((tile.column - board.player.x) ^ 2 + (tile.row - board.player.y) ^ 2)
+    if distance <= board:radius() then
+      check("shift leaves tiles inside brush unpainted", not tile.done)
+    end
+  end
+  check("second shift advances radius", board:shift() and board:radius() == 2.5)
+  check("final shift completes", board:shift() and board.complete and board:progress() == 1)
+  check("final shift uses largest radius", board:radius() == 3.5)
+  check("completed boards ignore shift", not board:shift())
+  local shift_seen = {}
+  for _, event in ipairs(shift_events) do shift_seen[event[1]] = true end
+  check("shift completion uses level event", shift_seen.level)
+
+  local effects = Effects.new()
+  effects:flame_burst(100, 100, 80, 0.5)
+  check("shift emits rising flame particles",
+    #effects.particles > 0 and effects.particles[1].vy < 0 and effects.particles[1].gravity < 0)
 
   -- Painting completes tiles, awards points, and tweens the tile upward.
   local events = {}
@@ -71,8 +89,8 @@ local function run()
 
   -- A bigger brush paints neighbors; the farthest tile hides the cheese that wakes the mouse.
   events = {}
-  board = new_board(events)
-  board:shift(2)
+  board = new_board(events, {0.5, 3.5})
+  board:shift()
   board:paint_at(3, 3, board:radius(), 2)
   check("big brush paints many tiles", board.painted > 9)
   local cheese
@@ -91,7 +109,6 @@ local function run()
   local kinds = {}
   for _, tile in pairs(board.tiles) do kinds[tile.kind] = true end
   check("books and snakes are hidden", kinds.book and kinds.snake)
-  board:shift(2)
   for row = 1, 6 do
     for column = 1, 8 do board:paint_at(column, row, 0.5, 1) end
   end
@@ -101,6 +118,11 @@ local function run()
   check("snake revealed", seen.snake)
   check("level completes", board.complete and seen.level)
   check("snakes slither once found", #board.wanderers >= 2)
+
+  if love and love.graphics then
+    local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
+    check("flame shader compiles", love.graphics.newShader(source) ~= nil)
+  end
 
   local subject = {value = 0}
   local tweens = Tween.new()
