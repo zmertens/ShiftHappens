@@ -10,6 +10,7 @@ foreach(required IN ITEMS
         "${RUNTIME_DIR}/SDL3.dll"
         "${RUNTIME_DIR}/OpenAL32.dll"
         "${MAZE_DLL}"
+        "${MAZE_STATE_DLL}"
         "${PROJECT_DIR}/LICENSE"
         "${PROJECT_DIR}/extlibs/README-MazeBuilder.md"
         "${PROJECT_DIR}/cmake/ShiftHappens.cmd"
@@ -37,6 +38,7 @@ file(COPY
     "${RUNTIME_DIR}/SDL3.dll"
     "${RUNTIME_DIR}/OpenAL32.dll"
     "${MAZE_DLL}"
+    "${MAZE_STATE_DLL}"
     ${MSVC_DLLS}
     "${PROJECT_DIR}/cmake/ShiftHappens.cmd"
     "${PROJECT_DIR}/LICENSE"

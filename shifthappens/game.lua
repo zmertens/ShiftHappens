@@ -28,6 +28,7 @@ local Board = require("board")
 local Effects = require("effects")
 local Audio = require("audio")
 local Tween = require("tween")
+local MazeStates = require("maze_states")
 
 local Game = {}
 Game.__index = Game
@@ -89,6 +90,13 @@ function Game.new(config_override)
   self.config = config_override or read_config()
   self.seed = self.config.seed or love.math.random(1, 1000000)
   self.level_number, self.score = 0, 0
+  self.maze_states = MazeStates.new()
+  if self.maze_states then
+    local saved = love.filesystem.read("maze_states.json")
+    if saved then self.maze_states:from_json(saved) end
+    self.current_maze_state = self.maze_states:last()
+  end
+  self.shader_actions = self.config.shader_actions or {1, 2, 3}
   self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
   self.paused, self.hint_time = false, 9
   self.pointer, self.touches = nil, {}
@@ -131,9 +139,31 @@ end
 function Game:next_level()
   self.level_number = self.level_number + 1
   local rows = math.min(10, 5 + self.level_number)
+  local columns = rows + 2
+  local seed = self.seed + self.level_number * 7919
+
+  if self.maze_states then
+    local next_state = self.level_number == 1 and self.current_maze_state
+      or self.current_maze_state
+      and self.maze_states:successor(self.current_maze_state.b64, self.current_maze_state.epoch)
+    if next_state then
+      self.current_maze_state = next_state
+    else
+      local action_id = self.shader_actions[((self.level_number - 1) % #self.shader_actions) + 1]
+      local args = ("--rows=%d --columns=%d --seed=%d --base64"):format(rows, columns, seed)
+      local entry = self.maze_states:put_maze(args, os.time(), {action_id})
+      if entry then
+        self.current_maze_state = entry
+      end
+    end
+
+    local saved = self.maze_states:to_json(2)
+    love.filesystem.write("maze_states.json", saved)
+  end
+
   self.board = Board.new({
-    rows = rows, columns = rows + 2,
-    seed = self.seed + self.level_number * 7919,
+    rows = rows, columns = columns,
+    seed = seed,
     score = self.board and self.board.score or 0,
     brush_radii = self.config.brush_radii,
     on_event = function(...) self:on_event(...) end,
@@ -172,6 +202,19 @@ function Game:tile_color(tile)
   return hsv((0.55 + tile.distance / self.board.max_distance * 0.9) % 1, 0.42, 0.97)
 end
 
+function Game:record_maze_action(action_id)
+  if not (self.maze_states and self.current_maze_state) then return end
+  local actions = {}
+  for _, id in ipairs(self.current_maze_state.actions) do
+    if id ~= action_id then actions[#actions + 1] = id end
+  end
+  actions[#actions + 1] = action_id
+  if self.maze_states:update(self.current_maze_state.b64, self.current_maze_state.epoch, actions) then
+    self.current_maze_state.actions = actions
+    love.filesystem.write("maze_states.json", self.maze_states:to_json(2))
+  end
+end
+
 function Game:on_event(name, tile, combo)
   local x, y = self:grid_to_pixel(tile.column, tile.row)
   local color = self:tile_color(tile)
@@ -187,6 +230,7 @@ function Game:on_event(name, tile, combo)
   end
   self.audio:play(name)
   if name == "level" then
+    self:record_maze_action(MazeStates.ACTION.SOLVED)
     self.complete_timer = COMPLETE_DELAY
     self.effects:flash(0.8, {1, 0.95, 0.7})
     self.effects:burst(width / 2, height / 2, {1, 0.85, 0.4}, 120, 260)
@@ -213,6 +257,11 @@ end
 function Game:shift_up()
   if self.board:shift() then
     self.audio:play("shift", self.board.radius_index)
+    self:record_maze_action(MazeStates.ACTION.SHIFT)
+    if self.current_maze_state and self.current_maze_state.actions then
+      local action_id = self.current_maze_state.actions[1]
+      self.pulse = action_id == MazeStates.ACTION.FLAME and 0.45 or 0.8
+    end
     self.hint_time = 0
     local x, y = self:grid_to_pixel(self.board.player.x, self.board.player.y)
     self.effects:burst(x, y, {1, 1, 1}, 8, 60)

@@ -10,5 +10,6 @@
     "music": "SoundFX/Abstract and Strange Drum Loop #5.ogg",
     "player": "Players/mage_f.png",
     "shader": "Shaders/diorama.fs.glsl",
+    "shader_actions": [1, 2, 3],
     "snake_spritesheet": "Sprites/snake spritesheet calciumtrice.png"
 }

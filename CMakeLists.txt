@@ -56,6 +56,7 @@ add_custom_target(dist
         "-DLOVE_DLL=$<TARGET_FILE:liblove>"
         "-DRUNTIME_DIR=$<TARGET_FILE_DIR:love>"
         "-DMAZE_DLL=${CMAKE_CURRENT_SOURCE_DIR}/extlibs/maze.dll"
+        "-DMAZE_STATE_DLL=${CMAKE_CURRENT_SOURCE_DIR}/extlibs/mazebuilder_8.13.213.dll"
         "-DPROJECT_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
         "-DLOVE_SOURCE_DIR=${love2d_SOURCE_DIR}"
         "-DMSVC_DLLS=${LOVE_RUNTIME_LIBS}"

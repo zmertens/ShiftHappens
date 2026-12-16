@@ -4,12 +4,26 @@ local Board = require("board")
 local Effects = require("effects")
 local Level = require("level")
 local Tween = require("tween")
+local MazeStates = require("maze_states")
 
 local function check(label, condition)
   if not condition then error("FAILED: " .. label, 0) end
 end
 
 local function run()
+  check("MazeStates wrapper has a usable API",
+    type(MazeStates.available) == "function" and type(MazeStates.new) == "function")
+  if love then
+    local states = MazeStates.new()
+    check("native MazeStates wrapper loads", states ~= nil)
+    if states then
+      local entry = states:put_maze("--rows=3 --columns=3 --seed=42 --base64",
+        100, {MazeStates.ACTION.FADE_IN})
+      check("native MazeStates stores a level", entry ~= nil)
+      states:free()
+    end
+  end
+
   -- Mazes are perfect: connected, and every cell links back to its neighbors.
   local level = Level.generate(6, 8, 42)
   local links, reached = 0, 0
