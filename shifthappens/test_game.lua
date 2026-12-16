@@ -17,9 +17,19 @@ local function run()
     local states = MazeStates.new()
     check("native MazeStates wrapper loads", states ~= nil)
     if states then
-      local entry = states:put_maze("--rows=3 --columns=3 --seed=42 --base64",
+      local entry = states:put_maze(
+        "--rows=3 --columns=3 --algo=dfs -s 42 -d -o PNG --base64",
         100, {MazeStates.ACTION.FADE_IN})
-      check("native MazeStates stores a level", entry ~= nil)
+      check("native MazeStates stores a PNG level",
+        entry ~= nil and entry.b64:sub(1, 8) == "iVBORw0K")
+      if entry then
+        local png = love.data.decode("data", "base64", entry.b64)
+        local image_data = love.image.newImageData(png)
+        check("MazeStates base64 decodes directly as PNG",
+          image_data:getWidth() > 0 and image_data:getHeight() > 0)
+        check("MazeStates hierarchy is renderable",
+          states:walk(MazeStates.PRE_ORDER)[1] ~= nil)
+      end
       states:free()
     end
   end
@@ -136,6 +146,12 @@ local function run()
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
+    local Game = require("game")
+    local game = Game.new()
+    game:update(1 / 60)
+    game:draw()
+    check("PNG state quilt renders without the legacy tile scene",
+      #game.quilt_states == 9 and game.player_light ~= nil)
   end
 
   local subject = {value = 0}

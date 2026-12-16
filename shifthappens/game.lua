@@ -94,8 +94,10 @@ function Game.new(config_override)
   if self.maze_states then
     local saved = love.filesystem.read("maze_states.json")
     if saved then self.maze_states:from_json(saved) end
-    self.current_maze_state = self.maze_states:last()
   end
+  self.state_images = {}
+  self.quilt_states = {}
+  self.current_maze_state = nil
   self.shader_actions = self.config.shader_actions or {1, 2, 3}
   self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
   self.paused, self.hint_time = false, 9
@@ -143,23 +145,22 @@ function Game:next_level()
   local seed = self.seed + self.level_number * 7919
 
   if self.maze_states then
-    local next_state = self.level_number == 1 and self.current_maze_state
-      or self.current_maze_state
-      and self.maze_states:successor(self.current_maze_state.b64, self.current_maze_state.epoch)
-    if next_state then
-      self.current_maze_state = next_state
-    else
-      local action_id = self.shader_actions[((self.level_number - 1) % #self.shader_actions) + 1]
-      local args = ("--rows=%d --columns=%d --seed=%d --base64"):format(rows, columns, seed)
-      local entry = self.maze_states:put_maze(args, os.time(), {action_id})
-      if entry then
-        self.current_maze_state = entry
-      end
+    self.state_images = {}
+    self.quilt_states = {}
+    for index = 1, 9 do
+      local action_id = self.shader_actions[((self.level_number + index - 2) % #self.shader_actions) + 1]
+      local args = ("--rows=%d --columns=%d --algo=dfs -s %d -d -o PNG --base64")
+        :format(rows, columns, seed + (index - 1) * 104729)
+      local epoch = os.time() + self.level_number + index / 100
+      local entry = self.maze_states:put_maze(args, epoch, {action_id})
+      assert(entry, "MazeStates could not generate PNG level: " .. args)
+      self.quilt_states[#self.quilt_states + 1] = entry
     end
-
-    local saved = self.maze_states:to_json(2)
-    love.filesystem.write("maze_states.json", saved)
+    self.current_maze_state = self.quilt_states[1]
+    love.filesystem.write("maze_states.json", self.maze_states:to_json(2))
   end
+
+  self:apply_state_shader_action()
 
   self.board = Board.new({
     rows = rows, columns = columns,
@@ -195,7 +196,8 @@ end
 
 function Game:grid_to_pixel(x, y)
   local L = self.layout
-  return L.ox + (x - 0.5) * L.tile, L.oy + (y - 0.5) * L.tile
+  return L.ox + (x - 0.5) * (L.tile_x or L.tile),
+    L.oy + (y - 0.5) * (L.tile_y or L.tile)
 end
 
 function Game:tile_color(tile)
@@ -212,6 +214,22 @@ function Game:record_maze_action(action_id)
   if self.maze_states:update(self.current_maze_state.b64, self.current_maze_state.epoch, actions) then
     self.current_maze_state.actions = actions
     love.filesystem.write("maze_states.json", self.maze_states:to_json(2))
+  end
+end
+
+function Game:apply_state_shader_action()
+  if not self.current_maze_state then return end
+  local action = self.current_maze_state.actions[1]
+  if action == MazeStates.ACTION.FADE_IN then
+    self.fade = 0.35
+    self.tweens:to(self, "fade", 0, 0.8, "inOutQuad")
+  elseif action == MazeStates.ACTION.SLIDE then
+    self.pulse_origin = {0.15, 0.5}
+    self.pulse = 0.7
+    self.tweens:to(self, "pulse", 0.2, 0.7, "inOutQuad")
+  elseif action == MazeStates.ACTION.FLAME then
+    self.pulse_origin = {0.5, 0.5}
+    self.pulse = 1
   end
 end
 
@@ -419,46 +437,103 @@ function Game:collect_items()
   return items
 end
 
-function Game:draw_scene()
+function Game:state_image(entry)
+  local cached = self.state_images[entry.b64]
+  if cached then return cached end
+  local png = love.data.decode("data", "base64", entry.b64)
+  local image = love.graphics.newImage(love.image.newImageData(png))
+  image:setFilter("nearest", "nearest")
+  self.state_images[entry.b64] = image
+  return image
+end
+
+function Game:draw_state_quilt()
+  if #self.quilt_states == 0 then return end
   local width, height = love.graphics.getDimensions()
-  local L, board = self.layout, self.board
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.draw(self.backdrop)
+  local first = self:state_image(self.quilt_states[1])
+  local image_w, image_h = first:getDimensions()
+  local top, bottom, grid = 56, 90, 3
+  local scale = math.min(width * 0.96 / (image_w * grid),
+    (height - top - bottom) / (image_h * grid))
+  local card_w, card_h = image_w * scale, image_h * scale
+  local ox = math.floor((width - card_w * grid) / 2)
+  local oy = math.floor(top + (height - top - bottom - card_h * grid) / 2)
+  local mouse_x, mouse_y = love.mouse.getPosition()
+  self.quilt_cards = {}
+  self.highlighted_maze_state = nil
 
-  local shake_x, shake_y = self.effects:shake_offset()
-  love.graphics.push()
-  love.graphics.translate(shake_x, shake_y)
-  local plate_x, plate_y = L.ox - 14, L.oy - 14
-  local plate_w, plate_h = L.tile * board.columns + 28, L.tile * board.rows + 28
-  love.graphics.setColor(0.25, 0.12, 0.15, 0.22)
-  rounded(plate_x + 5, plate_y + 9, plate_w, plate_h, 18)
-  love.graphics.setColor(0.55, 0.40, 0.32)
-  rounded(plate_x, plate_y, plate_w, plate_h, 18)
-  love.graphics.setColor(0.97, 0.93, 0.86)
-  rounded(plate_x + 6, plate_y + 6, plate_w - 12, plate_h - 12, 14)
-
-  self:draw_bridges()
-  local items = self:collect_items()
-  for row = 1, board.rows do
-    for column = 1, board.columns do
-      self:draw_tile(board.tiles[(row - 1) * board.columns + column - 1])
+  for index, entry in ipairs(self.quilt_states) do
+    local gx, gy = (index - 1) % grid, math.floor((index - 1) / grid)
+    local card = {
+      entry = entry,
+      x = ox + gx * card_w,
+      y = oy + gy * card_h,
+      w = card_w,
+      h = card_h,
+    }
+    self.quilt_cards[#self.quilt_cards + 1] = card
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self:state_image(entry), card.x, card.y, 0, scale, scale)
+    if mouse_x >= card.x and mouse_x <= card.x + card.w
+      and mouse_y >= card.y and mouse_y <= card.y + card.h
+      and entry ~= self.current_maze_state then
+      self.highlighted_maze_state = card
     end
   end
-  for _, item in ipairs(items) do item.draw() end
+
+  local current = self.quilt_cards[1]
+  local board = self.board
+  self.layout.ox, self.layout.oy = current.x, current.y
+  self.layout.tile_x = current.w / board.columns
+  self.layout.tile_y = current.h / board.rows
+  self.layout.tile = math.min(self.layout.tile_x, self.layout.tile_y)
 
   local player = board.player
   local px, py = self:grid_to_pixel(player.x, player.y)
-  local pulse = 0.5 + 0.5 * math.sin(self.time * 4)
-  love.graphics.setColor(1, 1, 1, 0.12 + 0.06 * pulse)
-  love.graphics.circle("fill", px, py, board:radius() * L.tile)
-  love.graphics.setColor(1, 1, 1, 0.55)
-  love.graphics.setLineWidth(2)
-  love.graphics.circle("line", px, py, board:radius() * L.tile)
-  love.graphics.setLineWidth(1)
+  local frame = player.moving and math.floor(self.time * 10) % 3 or 1
+  local quad = self.player_quads[FACING_ROWS[player.facing]][frame]
+  self:draw_item(self.player_image, quad, self.player_frame.w, self.player_frame.h,
+    px, py + self.layout.tile * 0.35, self.layout.tile * 0.9)
 
+  self.player_light = {
+    x = px,
+    y = py,
+    radius = math.max(42, self.layout.tile * (board:radius() + 1.5)),
+  }
+end
+
+function Game:draw_scene()
+  local width, height = love.graphics.getDimensions()
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(self.backdrop)
+  self:draw_state_quilt()
   self.effects:draw()
-  love.graphics.pop()
   self.effects:draw_flash(width, height)
+end
+
+function Game:draw_fog()
+  if not self.player_light then return end
+  love.graphics.stencil(function()
+    love.graphics.circle("fill", self.player_light.x, self.player_light.y, self.player_light.radius)
+    if self.highlighted_maze_state then
+      local card = self.highlighted_maze_state
+      love.graphics.circle("fill", card.x + card.w / 2, card.y + card.h / 2,
+        math.sqrt(card.w * card.w + card.h * card.h) * 0.55)
+    end
+  end, "replace", 1, false)
+  love.graphics.setStencilTest("equal", 0)
+  love.graphics.setColor(0.025, 0.02, 0.04, 0.86)
+  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
+  love.graphics.setStencilTest()
+
+  love.graphics.setColor(1, 0.88, 0.56, 0.11)
+  love.graphics.circle("fill", self.player_light.x, self.player_light.y, self.player_light.radius)
+  if self.highlighted_maze_state then
+    local card = self.highlighted_maze_state
+    love.graphics.setColor(1, 0.88, 0.56, 0.14)
+    love.graphics.circle("fill", card.x + card.w / 2, card.y + card.h / 2,
+      math.sqrt(card.w * card.w + card.h * card.h) * 0.55)
+  end
 end
 
 function Game:draw_hud()
@@ -527,6 +602,7 @@ function Game:draw()
   love.graphics.setShader()
   love.graphics.setBlendMode("alpha")
 
+  self:draw_fog()
   self:draw_hud()
   if self.fade > 0.01 then
     love.graphics.setColor(1, 0.95, 0.85, self.fade)
