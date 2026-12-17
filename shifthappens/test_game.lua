@@ -192,6 +192,8 @@ local function run()
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
+    check("cover shader compiles",
+      love.graphics.newShader(assert(love.filesystem.read("Shaders/cover.fs.glsl"))) ~= nil)
     local diorama_source = assert(love.filesystem.read("Shaders/diorama.fs.glsl"))
     check("diorama shader compiles", love.graphics.newShader(diorama_source) ~= nil)
     local Game = require("game")
@@ -199,7 +201,7 @@ local function run()
     game:update(1 / 60)
     game:draw()
     check("PNG state quilt renders without the legacy tile scene",
-      #game.quilt_states == 9 and game.lantern_lights ~= nil)
+      #game.quilt_states == 9 and game.cover_image ~= nil)
     check("one board spans the complete quilt",
       game.board.columns == game.quilt_cell_columns * 3
         and game.board.rows == game.quilt_cell_rows * 3)
@@ -221,9 +223,10 @@ local function run()
       if tile.kind == "book" then book = tile break end
     end
     book.done, book.reveal = true, 1
-    check("discovered books add lantern light", #game:collect_lantern_lights() == 2)
     game:draw()
-    check("lights remain active while the quilt scrolls", #game.lantern_lights == 2)
+    local row, column = book.row, book.column
+    local r = game.cover_data:getPixel(column - 1, row - 1)
+    check("cover mask cuts out painted tiles", r == 1)
     book.reveal = 0.5
     first_board.tweens:to(book, "reveal", 1, 1, "linear")
     game:update(0.5)

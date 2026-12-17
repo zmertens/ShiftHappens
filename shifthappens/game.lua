@@ -130,6 +130,11 @@ function Game.new(config_override)
     return love.graphics.newShader(assert(love.filesystem.read(self.config.shader)))
   end)
   self.shader = ok and shader or nil
+  local cover_ok, cover_shader = pcall(function()
+    return love.graphics.newShader(assert(love.filesystem.read(self.config.cover_shader or "Shaders/cover.fs.glsl")))
+  end)
+  assert(cover_ok, "Unable to compile cover shader: " .. tostring(cover_shader))
+  self.cover_shader = cover_shader
   local flame_source, flame_error = love.filesystem.read(self.config.flame_shader)
   assert(flame_source, "Unable to read flame shader: " .. tostring(flame_error))
   local flame_ok, flame_shader = pcall(love.graphics.newShader, flame_source)
@@ -523,33 +528,6 @@ function Game:collect_items(board, include_player)
   return items
 end
 
-function Game:collect_lantern_lights(board, include_player)
-  local L, lights = self.layout, {}
-  board = board or self.board
-  include_player = include_player ~= false
-  if include_player then
-    local px, py = self:grid_to_pixel(board.player.x, board.player.y)
-    lights[#lights + 1] = {
-      x = px,
-      y = py,
-      radius = math.max(18, L.tile * 1.35),
-      strength = 1,
-    }
-  end
-  for _, tile in pairs(board.tiles) do
-    if tile.done and tile.reveal > 0 and (tile.kind == "book" or tile.kind == "cheese") then
-      local x, y = self:grid_to_pixel(tile.column, tile.row)
-      lights[#lights + 1] = {
-        x = x,
-        y = y - tile.lift * L.depth,
-        radius = math.max(14, L.tile * (0.65 + tile.reveal * 0.35)),
-        strength = 0.7 * tile.reveal,
-      }
-    end
-  end
-  return lights
-end
-
 function Game:state_image(entry)
   local cached = self.state_images[entry.b64]
   if cached then return cached end
@@ -582,8 +560,8 @@ function Game:draw_state_quilt()
     love.graphics.draw(image, card.x, card.y, 0, card.w / image_w, card.h / image_h)
   end
 
+  self:draw_cover()
   for _, item in ipairs(self:collect_items()) do item.draw() end
-  self.lantern_lights = self:collect_lantern_lights()
 end
 
 function Game:draw_scene()
@@ -595,24 +573,38 @@ function Game:draw_scene()
   self.effects:draw_flash(width, height)
 end
 
-function Game:draw_fog()
-  if not self.lantern_lights or #self.lantern_lights == 0 then return end
-  love.graphics.clear(false, true, false)
-  love.graphics.setStencilMode("draw", 1)
-  for _, light in ipairs(self.lantern_lights) do
-    love.graphics.circle("fill", light.x, light.y, light.radius * 0.72)
+function Game:update_cover_mask()
+  local board = self.board
+  if not self.cover_data or self.cover_board ~= board then
+    self.cover_board = board
+    self.cover_data = love.image.newImageData(board.columns, board.rows, "rgba8")
+    self.cover_image = love.graphics.newImage(self.cover_data)
+    self.cover_image:setFilter("linear", "linear")
+    self.cover_image:setWrap("clamp", "clamp")
   end
-  love.graphics.setStencilMode("test", 0)
-  love.graphics.setColor(0.025, 0.02, 0.04, 0.9)
-  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
-  love.graphics.setStencilMode()
+  for _, tile in pairs(board.tiles) do
+    local paint = tile.done and 1 or math.min(1, tile.paint)
+    self.cover_data:setPixel(tile.column - 1, tile.row - 1, paint, 0, 0, 1)
+  end
+  self.cover_image:replacePixels(self.cover_data)
+end
 
-  for _, light in ipairs(self.lantern_lights) do
-    for ring = 4, 1, -1 do
-      love.graphics.setColor(1, 0.78 + ring * 0.025, 0.42, light.strength * (5 - ring) * 0.025)
-      love.graphics.circle("fill", light.x, light.y, light.radius * (0.7 + ring * 0.12))
-    end
-  end
+-- Paper cover over the background; painted tiles are cut out with soft edges.
+function Game:draw_cover()
+  if not self.cover_shader then return end
+  self:update_cover_mask()
+  local L, metrics, player = self.layout, self.quilt_metrics, self.board.player
+  local shader = self.cover_shader
+  love.graphics.setShader(shader)
+  shader:send("mask", self.cover_image)
+  shader:send("world_origin", {L.ox, L.oy})
+  shader:send("world_size", {metrics.world_w, metrics.world_h})
+  shader:send("mask_size", {self.board.columns, self.board.rows})
+  shader:send("velocity", {player.vx or 0, player.vy or 0})
+  shader:send("time", self.time)
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.rectangle("fill", L.ox, L.oy, metrics.world_w, metrics.world_h)
+  love.graphics.setShader()
 end
 
 function Game:draw_amazing_overlay()
@@ -742,13 +734,13 @@ function Game:draw()
     self.shader:send("collision_count", collisions)
     self.shader:send("parallax", (player.x / board.columns - 0.5) * 0.18)
     self.shader:send("speed", player.speed_ratio or 0)
+    self.shader:send("velocity", {(player.vx or 0) / 6.4, (player.vy or 0) / 6.4})
     self.shader:send("combo", (board.combo_multiplier - 1) / 4)
   end
   love.graphics.draw(self.canvas)
   love.graphics.setShader()
   love.graphics.setBlendMode("alpha")
 
-  self:draw_fog()
   self:draw_amazing_overlay()
   self:draw_hud()
   if self.fade > 0.01 then
