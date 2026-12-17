@@ -151,7 +151,33 @@ local function run()
     game:update(1 / 60)
     game:draw()
     check("PNG state quilt renders without the legacy tile scene",
-      #game.quilt_states == 9 and game.player_light ~= nil)
+      #game.quilt_states == 9 and game.lantern_lights ~= nil)
+    check("progress bar is outside the board",
+      select(2, game:progress_bar_bounds()) > game.layout.oy + game.layout.tile_y * game.board.rows)
+    local items = game:collect_items()
+    check("quilt can collect board entities",
+      #items >= 1)
+    local first_board = game.board
+    first_board.player.x, first_board.input_x = first_board.columns, 1
+    check("player crosses into adjacent sub-level", game:move_between_sublevels()
+      and game.current_sublevel == 2 and game.board ~= first_board)
+    game.board.player.x, game.board.input_x = 1, -1
+    check("returning preserves sub-level state", game:move_between_sublevels()
+      and game.current_sublevel == 1 and game.board == first_board)
+    local book
+    for _, tile in pairs(game.board.tiles) do
+      if tile.kind == "book" then book = tile break end
+    end
+    book.done, book.reveal = true, 1
+    check("discovered books add lantern light", #game:collect_lantern_lights() == 2)
+    first_board.player.x, first_board.input_x = first_board.columns, 1
+    check("player can leave a lit object behind", game:move_between_sublevels())
+    game:draw()
+    check("inactive sub-level lights remain active", #game.lantern_lights == 2)
+    book.reveal = 0.5
+    first_board.tweens:to(book, "reveal", 1, 1, "linear")
+    game:update(0.5)
+    check("inactive sub-level objects keep updating", book.reveal > 0.5)
   end
 
   local subject = {value = 0}

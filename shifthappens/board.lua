@@ -211,28 +211,31 @@ local function advance(rng, cells, body, dt)
   end
 end
 
-function Board:update(dt)
+function Board:update(dt, update_player)
+  update_player = update_player ~= false
   self.tweens:update(dt)
   self.combo_timer = math.max(0, self.combo_timer - dt)
 
-  local player = self.player
-  local blend = 1 - math.exp(-ACCELERATION * dt)
-  player.vx = player.vx + (self.input_x * PLAYER_SPEED - player.vx) * blend
-  player.vy = player.vy + (self.input_y * PLAYER_SPEED - player.vy) * blend
-  player.x = math.max(1, math.min(self.columns, player.x + player.vx * dt))
-  player.y = math.max(1, math.min(self.rows, player.y + player.vy * dt))
-  player.moving = math.abs(player.vx) + math.abs(player.vy) > 0.4
-  if player.moving then
-    if math.abs(player.vx) > math.abs(player.vy) then player.facing = player.vx > 0 and "right" or "left"
-    else player.facing = player.vy > 0 and "down" or "up" end
+  if update_player then
+    local player = self.player
+    local blend = 1 - math.exp(-ACCELERATION * dt)
+    player.vx = player.vx + (self.input_x * PLAYER_SPEED - player.vx) * blend
+    player.vy = player.vy + (self.input_y * PLAYER_SPEED - player.vy) * blend
+    player.x = math.max(1, math.min(self.columns, player.x + player.vx * dt))
+    player.y = math.max(1, math.min(self.rows, player.y + player.vy * dt))
+    player.moving = math.abs(player.vx) + math.abs(player.vy) > 0.4
+    if player.moving then
+      if math.abs(player.vx) > math.abs(player.vy) then player.facing = player.vx > 0 and "right" or "left"
+      else player.facing = player.vy > 0 and "down" or "up" end
+    end
+    player.cell = (math.floor(player.y + 0.5) - 1) * self.columns + math.floor(player.x + 0.5) - 1
+    self:paint_at(player.x, player.y, self:radius(), dt * PAINT_RATE, player.cell)
   end
-  player.cell = (math.floor(player.y + 0.5) - 1) * self.columns + math.floor(player.x + 0.5) - 1
-  self:paint_at(player.x, player.y, self:radius(), dt * PAINT_RATE, player.cell)
 
   for _, body in ipairs(self.wanderers) do
     advance(self.rng, self.cells, body, dt)
     -- The mouse is a helper: it paints the tiles it scurries across.
-    if body.kind == "mouse" then
+    if update_player and body.kind == "mouse" then
       self:paint_at(body.x, body.y, self.radii[1], dt * PAINT_RATE * 0.7)
     end
   end
