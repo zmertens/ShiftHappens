@@ -4,7 +4,7 @@ keyboard/gamepad/pointer input into movement and Shift progression, advances
 audio/animation/effect state, and renders the board, characters, HUD, and shader.
 
 Main lifecycle:
-  love.load -> Game.new -> read_config/load assets -> next_level -> Board.new
+  love.load -> Game.new -> read_config/load assets -> next_level -> one quilt-sized Board
                                                -> update_layout
   love.update -> Game:update -> input_vector -> Board:steer -> Board:update
                             -> Tween/Effects/Audio:update
@@ -12,9 +12,9 @@ Main lifecycle:
                          -> draw_hud -> shader/fade/pause overlays
   love.resize -> update_layout
 
-Board and level events:
+Board and quilt events:
   Board on_event callback -> Game:on_event -> Audio/Effects/Tween
-  Board level event -> complete_timer -> Game:update -> next_level
+  Board max-progress event -> complete_timer -> Game:update -> regenerate quilt
 
 Input flow:
   key/gamepad/wheel/pinch -> shift_up -> Board:shift
@@ -38,9 +38,11 @@ local COMMENTS = {
   snake = "snaek!",
   cheese = "nice, cheese",
   mouse = "give a mouse a cookie...",
+  collision = "pinball!",
 }
 local COMPLETE_DELAY = 3
 local BOOK_SIZE = 16
+local QUILT_GRID = 3
 local FACING_ROWS = {down = 0, left = 1, right = 2, up = 3}
 local PAPER = {0.93, 0.89, 0.82}
 
@@ -97,13 +99,13 @@ function Game.new(config_override)
   end
   self.state_images = {}
   self.quilt_states = {}
-  self.sublevel_boards = {}
-  self.current_sublevel = 1
   self.current_maze_state = nil
+  self.camera_x, self.camera_y = 0, 0
   self.shader_actions = self.config.shader_actions or {1, 2, 3}
   self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
   self.paused, self.hint_time = false, 9
   self.pointer, self.touches = nil, {}
+  self.player_trail, self.trail_timer = {}, 0
   self.tweens, self.effects = Tween.new(), Effects.new()
 
   self.font = love.graphics.newFont(self.config.fonts[1], 16)
@@ -148,6 +150,7 @@ function Game:next_level()
   self.score = self.board and self.board.score or self.score
   self.pointer = nil
   self.touches = {}
+  self.player_trail, self.trail_timer = {}, 0
 
   if self.maze_states then
     self.state_images = {}
@@ -165,35 +168,51 @@ function Game:next_level()
     love.filesystem.write("maze_states.json", self.maze_states:to_json(2))
   end
 
-  self.sublevel_boards = {}
-  self.current_sublevel = 1
-  local sublevel_count = math.max(1, #self.quilt_states)
-  for index = 1, sublevel_count do
-    self.sublevel_boards[index] = Board.new({
-      rows = rows, columns = columns,
-      seed = seed + (index - 1) * 104729,
-      score = self.score,
-      brush_radii = self.config.brush_radii,
-      on_event = function(...) self:on_event(...) end,
-    })
-  end
-  self.board = self.sublevel_boards[1]
+  self.board = Board.new({
+    rows = rows * QUILT_GRID,
+    columns = columns * QUILT_GRID,
+    seed = seed,
+    score = self.score,
+    brush_radii = self.config.brush_radii,
+    on_event = function(...) self:on_event(...) end,
+  })
+  self.quilt_cell_rows = rows
+  self.quilt_cell_columns = columns
   self:apply_state_shader_action()
   self.complete_timer = nil
-  self:update_layout()
+  self:update_layout(true)
 end
 
-function Game:update_layout()
+function Game:update_layout(reset_camera)
   local width, height = love.graphics.getDimensions()
   local board = self.board
   local top = 56
   local bottom = 96
   local available_height = height - top - bottom
-  local tile = math.floor(math.min(width * 0.92 / board.columns, available_height / board.rows, 72))
+  local tile = math.floor(math.min(width * 0.86 / self.quilt_cell_columns,
+    available_height * 0.86 / self.quilt_cell_rows, 72))
+  local card_w = tile * self.quilt_cell_columns
+  local card_h = tile * self.quilt_cell_rows
+  local world_w, world_h = card_w * QUILT_GRID, card_h * QUILT_GRID
+  self.quilt_metrics = {
+    grid = QUILT_GRID,
+    card_w = card_w,
+    card_h = card_h,
+    world_w = world_w,
+    world_h = world_h,
+    top = top,
+    available_height = available_height,
+    base_x = world_w < width and math.floor((width - world_w) / 2) or 0,
+    base_y = world_h < available_height
+      and math.floor(top + (available_height - world_h) / 2) or top,
+  }
+  if reset_camera then self.camera_x, self.camera_y = 0, 0 end
   self.layout = {
     tile = tile, gap = math.max(3, math.floor(tile * 0.16)), depth = math.max(3, tile * 0.14),
-    ox = math.floor((width - tile * board.columns) / 2),
-    oy = math.floor(top + (available_height - tile * board.rows) / 2),
+    tile_x = world_w / board.columns,
+    tile_y = world_h / board.rows,
+    ox = self.quilt_metrics.base_x - self.camera_x,
+    oy = self.quilt_metrics.base_y - self.camera_y,
   }
   if not self.canvas or self.canvas:getWidth() ~= width or self.canvas:getHeight() ~= height then
     self.canvas = love.graphics.newCanvas(width, height)
@@ -202,6 +221,25 @@ function Game:update_layout()
     {0, 0, 0, 0, 1.00, 0.91, 0.78, 1}, {width, 0, 0, 0, 1.00, 0.91, 0.78, 1},
     {width, height, 0, 0, 0.90, 0.68, 0.66, 1}, {0, height, 0, 0, 0.90, 0.68, 0.66, 1},
   }, "fan")
+  self:update_camera(0, true)
+end
+
+function Game:update_camera(dt, snap)
+  local metrics = self.quilt_metrics
+  if not metrics then return end
+  local width = love.graphics.getWidth()
+  local player = self.board.player
+  local player_x = (player.x - 0.5) * self.layout.tile_x
+  local player_y = (player.y - 0.5) * self.layout.tile_y
+  local max_x = math.max(0, metrics.world_w - width)
+  local max_y = math.max(0, metrics.world_h - metrics.available_height)
+  local target_x = math.max(0, math.min(max_x, player_x - width * 0.5))
+  local target_y = math.max(0, math.min(max_y, player_y - metrics.available_height * 0.5))
+  local blend = snap and 1 or 1 - math.exp(-7 * dt)
+  self.camera_x = self.camera_x + (target_x - self.camera_x) * blend
+  self.camera_y = self.camera_y + (target_y - self.camera_y) * blend
+  self.layout.ox = metrics.base_x - self.camera_x
+  self.layout.oy = metrics.base_y - self.camera_y
 end
 
 function Game:grid_to_pixel(x, y)
@@ -243,7 +281,7 @@ function Game:apply_state_shader_action()
   end
 end
 
-function Game:on_event(name, tile, combo)
+function Game:on_event(name, tile, combo, points)
   self.score = self.board.score
   local x, y = self:grid_to_pixel(tile.column, tile.row)
   local color = self:tile_color(tile)
@@ -254,18 +292,18 @@ function Game:on_event(name, tile, combo)
     self.effects:shake(1.5)
     self.pulse, self.pulse_origin = 0, {x / width, y / height}
     self.tweens:to(self, "pulse", 1, 0.9, "linear")
-    self.effects:text("+10", x - 10, y - 20, {1, 1, 1})
+    self.effects:text("+" .. (points or Board.POINTS.tile), x - 10, y - 20, {1, 1, 1})
+    return
+  end
+  if name == "collision" then
+    self.effects:shake(3)
+    self.effects:burst(x, y, {1, 0.45, 0.18}, 8, 150)
+    self.effects:text(COMMENTS.collision, x - 28, y - 28, {1, 0.7, 0.4})
     return
   end
   self.audio:play(name)
   if name == "level" then
     self:record_maze_action(MazeStates.ACTION.SOLVED)
-    for _, board in ipairs(self.sublevel_boards) do
-      if not board.complete then
-        self.effects:text("Sub-level complete!", x - 70, y - 34, {1, 0.95, 0.7})
-        return
-      end
-    end
     self.complete_timer = COMPLETE_DELAY
     self.effects:flash(0.8, {1, 0.95, 0.7})
     self.effects:burst(width / 2, height / 2, {1, 0.85, 0.4}, 120, 260)
@@ -273,57 +311,12 @@ function Game:on_event(name, tile, combo)
     return
   end
   self.effects:text(COMMENTS[name], x - 40, y - 34, {1, 0.95, 0.6})
-  self.effects:text("+" .. Board.POINTS[name], x - 10, y - 8, {1, 0.85, 0.3})
+  self.effects:text("+" .. (points or Board.POINTS[name]), x - 10, y - 8, {1, 0.85, 0.3})
   self.effects:burst(x, y, {1, 0.9, 0.5}, name == "cheese" and 40 or 20, 130)
   if name == "cheese" then
     self.effects:flash(0.5, {1, 0.9, 0.5})
     self.effects:text(COMMENTS.mouse, x - 70, y - 54, {1, 1, 1})
   end
-end
-
-function Game:change_sublevel(column_delta, row_delta)
-  if #self.sublevel_boards <= 1 then return false end
-  local column = (self.current_sublevel - 1) % 3 + 1
-  local row = math.floor((self.current_sublevel - 1) / 3) + 1
-  local next_column, next_row = column + column_delta, row + row_delta
-  if next_column < 1 or next_column > 3 or next_row < 1 or next_row > 3 then return false end
-
-  local next_index = (next_row - 1) * 3 + next_column
-  local source, target = self.board, self.sublevel_boards[next_index]
-  if not target then return false end
-
-  target.score = self.score
-  target.player.facing = source.player.facing
-  target.player.vx, target.player.vy = source.player.vx, source.player.vy
-  if column_delta > 0 then
-    target.player.x, target.player.y = 1, source.player.y
-  elseif column_delta < 0 then
-    target.player.x, target.player.y = target.columns, source.player.y
-  elseif row_delta > 0 then
-    target.player.x, target.player.y = source.player.x, 1
-  else
-    target.player.x, target.player.y = source.player.x, target.rows
-  end
-
-  self.current_sublevel = next_index
-  self.board = target
-  self.current_maze_state = self.quilt_states[next_index]
-  self:apply_state_shader_action()
-  return true
-end
-
-function Game:move_between_sublevels()
-  local player, board = self.board.player, self.board
-  if player.x >= board.columns and board.input_x > 0.2 then
-    return self:change_sublevel(1, 0)
-  elseif player.x <= 1 and board.input_x < -0.2 then
-    return self:change_sublevel(-1, 0)
-  elseif player.y >= board.rows and board.input_y > 0.2 then
-    return self:change_sublevel(0, 1)
-  elseif player.y <= 1 and board.input_y < -0.2 then
-    return self:change_sublevel(0, -1)
-  end
-  return false
 end
 
 function Game:progress_bar_bounds()
@@ -387,10 +380,25 @@ function Game:update(dt)
   self.effects:update(dt)
   self.board:steer(self:input_vector())
   self.board:update(dt)
-  for _, board in ipairs(self.sublevel_boards) do
-    if board ~= self.board then board:update(dt, false) end
+  self:update_camera(dt)
+
+  for index = #self.player_trail, 1, -1 do
+    local point = self.player_trail[index]
+    point.age = point.age + dt
+    if point.age >= point.life then table.remove(self.player_trail, index) end
   end
-  self:move_between_sublevels()
+  self.trail_timer = self.trail_timer - dt
+  local player = self.board.player
+  if player.moving and self.trail_timer <= 0 then
+    self.player_trail[#self.player_trail + 1] = {
+      x = player.x,
+      y = player.y,
+      speed = player.speed_ratio or 0,
+      age = 0,
+      life = 0.5,
+    }
+    self.trail_timer = 1 / 60
+  end
 
   if self.complete_timer then
     self.complete_timer = self.complete_timer - dt
@@ -426,6 +434,15 @@ function Game:draw_tile(tile)
     local blob = s * math.sqrt(tile.paint)
     love.graphics.setColor(color[1], color[2], color[3], 0.95)
     rounded(cx - blob / 2, cy - blob / 2, blob, blob, corner * math.sqrt(tile.paint))
+  end
+  if tile.collision and not tile.done then
+    local pin = s * 0.22
+    love.graphics.setColor(0.22, 0.08, 0.04, 0.55)
+    love.graphics.circle("fill", cx + 1, cy - lift + 2, pin)
+    love.graphics.setColor(1, 0.42, 0.16, 0.95)
+    love.graphics.circle("fill", cx, cy - lift, pin * 0.72)
+    love.graphics.setColor(1, 0.86, 0.42, 1)
+    love.graphics.circle("fill", cx - pin * 0.16, cy - lift - pin * 0.16, pin * 0.24)
   end
   if tile.done then
     love.graphics.setColor(1, 1, 1, 0.3)
@@ -545,50 +562,28 @@ end
 
 function Game:draw_state_quilt()
   if #self.quilt_states == 0 then return end
-  local width, height = love.graphics.getDimensions()
-  local first = self:state_image(self.quilt_states[1])
-  local image_w, image_h = first:getDimensions()
-  local top, bottom, grid = 56, 90, 3
-  local scale = math.min(width * 0.96 / (image_w * grid),
-    (height - top - bottom) / (image_h * grid))
-  local card_w, card_h = image_w * scale, image_h * scale
-  local ox = math.floor((width - card_w * grid) / 2)
-  local oy = math.floor(top + (height - top - bottom - card_h * grid) / 2)
+  local metrics = self.quilt_metrics
   self.quilt_cards = {}
 
   for index, entry in ipairs(self.quilt_states) do
-    local gx, gy = (index - 1) % grid, math.floor((index - 1) / grid)
+    local gx = (index - 1) % metrics.grid
+    local gy = math.floor((index - 1) / metrics.grid)
     local card = {
       entry = entry,
-      x = ox + gx * card_w,
-      y = oy + gy * card_h,
-      w = card_w,
-      h = card_h,
+      x = self.layout.ox + gx * metrics.card_w,
+      y = self.layout.oy + gy * metrics.card_h,
+      w = metrics.card_w,
+      h = metrics.card_h,
     }
     self.quilt_cards[#self.quilt_cards + 1] = card
+    local image = self:state_image(entry)
+    local image_w, image_h = image:getDimensions()
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(self:state_image(entry), card.x, card.y, 0, scale, scale)
+    love.graphics.draw(image, card.x, card.y, 0, card.w / image_w, card.h / image_h)
   end
 
-  self.lantern_lights = {}
-  for index, board in ipairs(self.sublevel_boards) do
-    local card = self.quilt_cards[index]
-    self.layout.ox, self.layout.oy = card.x, card.y
-    self.layout.tile_x = card.w / board.columns
-    self.layout.tile_y = card.h / board.rows
-    self.layout.tile = math.min(self.layout.tile_x, self.layout.tile_y)
-    local is_current = index == self.current_sublevel
-    for _, item in ipairs(self:collect_items(board, is_current)) do item.draw() end
-    for _, light in ipairs(self:collect_lantern_lights(board, is_current)) do
-      self.lantern_lights[#self.lantern_lights + 1] = light
-    end
-  end
-
-  local current = self.quilt_cards[self.current_sublevel]
-  self.layout.ox, self.layout.oy = current.x, current.y
-  self.layout.tile_x = current.w / self.board.columns
-  self.layout.tile_y = current.h / self.board.rows
-  self.layout.tile = math.min(self.layout.tile_x, self.layout.tile_y)
+  for _, item in ipairs(self:collect_items()) do item.draw() end
+  self.lantern_lights = self:collect_lantern_lights()
 end
 
 function Game:draw_scene()
@@ -620,6 +615,55 @@ function Game:draw_fog()
   end
 end
 
+function Game:draw_amazing_overlay()
+  if not self.quilt_cards or #self.quilt_cards == 0 then return end
+  local width, height = love.graphics.getDimensions()
+  love.graphics.setBlendMode("add")
+
+  for _, point in ipairs(self.player_trail) do
+    local x, y = self:grid_to_pixel(point.x, point.y)
+    local alpha = (1 - point.age / point.life) * (0.12 + point.speed * 0.32)
+    love.graphics.setColor(0.18, 0.85, 1, alpha)
+    love.graphics.circle("fill", x, y, 3 + point.speed * 7)
+  end
+
+  for index, card in ipairs(self.quilt_cards) do
+    local phase = 0.5 + 0.5 * math.sin(self.time * 2.2 + index)
+    local cyan = index % 2 == 0
+    love.graphics.setColor(cyan and 0.12 or 0.65,
+      cyan and 0.72 or 0.12,
+      cyan and 0.78 or 0.48,
+      0.12 + phase * 0.12)
+    love.graphics.setLineWidth(2)
+    love.graphics.rectangle("line", card.x + 2, card.y + 2, card.w - 4, card.h - 4)
+  end
+
+  local player = self.board.player
+  local px, py = self:grid_to_pixel(player.x, player.y)
+  for ring = 1, 3 do
+    local radius = 10 + ring * 8 + 6 * math.sin(self.time * 5)
+    love.graphics.setColor(0.35, 1, 0.55, 0.22 / ring)
+    love.graphics.setLineWidth(3 - ring * 0.5)
+    love.graphics.circle("line", px, py, radius)
+  end
+
+  local goal_column, goal_distance = 1, -1
+  for _, tile in pairs(self.board.tiles) do
+    if tile.distance > goal_distance then
+      goal_distance = tile.distance
+      goal_column = tile.column
+    end
+  end
+  local gx, gy = self:grid_to_pixel(goal_column, self.board.goal_row)
+  local phase = (self.time * 0.24) % 1
+  love.graphics.setColor(1, 0.48, 0.12, 0.34 * (1 - phase))
+  love.graphics.setLineWidth(4)
+  love.graphics.circle("line", gx, gy, 12 + phase * math.min(width, height) * 0.32)
+
+  love.graphics.setBlendMode("alpha")
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Game:draw_hud()
   local width, height = love.graphics.getDimensions()
   local board = self.board
@@ -627,7 +671,11 @@ function Game:draw_hud()
   love.graphics.setColor(0.3, 0.17, 0.22)
   love.graphics.print(("%d"):format(board.score), 16, 8)
   love.graphics.setFont(self.font)
-  love.graphics.print(("Diorama %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
+  love.graphics.print(("Quilt %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
+  if board.combo_multiplier > 1.01 then
+    love.graphics.setColor(0.9, 0.22, 0.58)
+    love.graphics.print(("x%.1f"):format(board.combo_multiplier), width - 72, 20)
+  end
 
   local bar_x, bar_y, bar_w, bar_h = self:progress_bar_bounds()
   local progress = board:progress()
@@ -652,14 +700,14 @@ function Game:draw_hud()
 
   if self.hint_time > 0 then
     love.graphics.setColor(0.3, 0.17, 0.22, math.min(1, self.hint_time))
-    love.graphics.printf("Move to paint  ·  Shift: feed the flame  ·  Esc: pause",
+    love.graphics.printf("Find books  ·  Travel right  ·  Shift: reveal  ·  Esc: pause",
       0, bar_y + bar_h + 6, width, "center")
   end
   if self.complete_timer then
     love.graphics.setFont(self.big_font)
     local scale = 1 + 0.05 * math.sin(self.time * 6)
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.printf("Diorama complete!", 0, height / 2 - 20, width / scale, "center", 0, scale, scale)
+    love.graphics.printf("Flame full - rebuilding quilt!", 0, height / 2 - 20, width / scale, "center", 0, scale, scale)
     love.graphics.setFont(self.font)
   end
 end
@@ -681,12 +729,27 @@ function Game:draw()
     self.shader:send("origin", self.pulse_origin)
     self.shader:send("aspect", width / height)
     self.shader:send("glow", self.complete_timer and 1 or 0)
+    local board = self.board
+    local player = board.player
+    local player_x, player_y = self:grid_to_pixel(player.x, player.y)
+    self.shader:send("player_pos", {player_x / width, player_y / height})
+    local goal_x, goal_y = self:grid_to_pixel(board.goal_column, board.goal_row)
+    self.shader:send("goal_pos", {goal_x / width, goal_y / height})
+    local collisions = 0
+    for _, tile in pairs(board.tiles) do
+      if tile.collision and not tile.done then collisions = collisions + 1 end
+    end
+    self.shader:send("collision_count", collisions)
+    self.shader:send("parallax", (player.x / board.columns - 0.5) * 0.18)
+    self.shader:send("speed", player.speed_ratio or 0)
+    self.shader:send("combo", (board.combo_multiplier - 1) / 4)
   end
   love.graphics.draw(self.canvas)
   love.graphics.setShader()
   love.graphics.setBlendMode("alpha")
 
   self:draw_fog()
+  self:draw_amazing_overlay()
   self:draw_hud()
   if self.fade > 0.01 then
     love.graphics.setColor(1, 0.95, 0.85, self.fade)

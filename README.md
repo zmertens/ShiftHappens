@@ -6,10 +6,10 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of covered paper tiles. Glide your painter anywhere on the board to uncover tiles; completing hidden sub-paths will trigger unique visual effects and awards points. A fully painted tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the scale as you chain tiles together.
 
-Hidden under some tiles are **books** which provide special abilities like speed boost and teleport. **snakes** that slither off to wander the maze.
+Hidden under random tiles are **books**, **cheese**, **mice**, and **snakes**. Nine generated maze images form one continuous scrolling quilt with one shared playing field, so crossing an image boundary never swaps levels or interrupts movement. Find books as you steer the momentum-driven player rightward. Random collision tiles rebound the player and reveal nearby floor. Speed and rapid discoveries strengthen the neon shader, leave a glow trail, and build a score multiplier that decays after the combo window.
 One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
-Painting every tile completes the diorama and starts a larger one.
+Filling the flame bar triggers a whole-quilt regeneration with nine new images.
 Score only tracks your progress; there is no losing. Progress is written
 into a JSON file which can also be modified to customize gameplay.
 
@@ -19,11 +19,11 @@ Changing the radius of the brush size also modifies points awarded (larger radii
 
 | Action | Points +/- | Desc |
 | --- | --- | --- |
-| Activate Book | +25 | Active most recently discovered book power |
-| Book | +200 | Read a book and gain knowledge |
-| Cheese | +100 | Get the cheese |
-| Paint | +1 (times the brush size radius in meters) | Paint a new tile layer |
-| Snake! | -5 | Snake scares you |
+| Book | +50 x multiplier | Read a book and gain knowledge |
+| Cheese | +100 x multiplier | Get the cheese |
+| Mouse | +75 x multiplier | Wake a helpful wandering mouse |
+| Paint | +10 x multiplier | Fully light a hidden tile |
+| Snake! | +25 x multiplier | Reveal a wandering snake |
 
 # Configuration
 

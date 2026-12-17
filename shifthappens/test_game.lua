@@ -90,6 +90,27 @@ local function run()
   for _ = 1, 20 do board:update(0.05) end
   check("tile lift settles at 1", math.abs(board.tiles[0].lift - 1) < 1e-6)
 
+  -- Hidden special tiles and randomized collision bumpers preserve the 2D grid.
+  board = new_board({})
+  local special_kinds = {}
+  local collision_tile
+  for _, tile in pairs(board.tiles) do
+    special_kinds[tile.kind] = true
+    if tile.collision and not collision_tile then collision_tile = tile end
+  end
+  check("special kind palette is available", special_kinds.book and special_kinds.snake
+    and special_kinds.cheese)
+  check("mouse has a point value", Board.POINTS.mouse > 0)
+  if collision_tile then
+    board.player.x = collision_tile.column + 0.2
+    board.player.y = collision_tile.row
+    board.player.vx = -1
+    board.player.vy = 0
+    board:resolve_player_collisions()
+    check("collision bumper rebounds with restitution", board.player.vx > 0
+      and (board.player.bounces or 0) > 0)
+  end
+
   -- Movement is free (walls do not block) and stays on the board.
   board:steer(1, 1)
   for _ = 1, 20 do board:update(0.05) end
@@ -97,6 +118,31 @@ local function run()
   board:steer(-1, -1)
   for _ = 1, 200 do board:update(0.05) end
   check("player clamped to board", board.player.x == 1 and board.player.y == 1)
+
+  -- Fixed-step force movement preserves inertia and produces the same result
+  -- regardless of how render frames divide the elapsed time.
+  local coarse, fine = new_board({}), new_board({})
+  coarse:steer(1, 0)
+  fine:steer(1, 0)
+  coarse:update(0.5)
+  for _ = 1, 60 do fine:update(1 / 120) end
+  check("fixed-step movement is frame-rate independent",
+    math.abs(coarse.player.x - fine.player.x) < 1e-9
+      and math.abs(coarse.player.vx - fine.player.vx) < 1e-9)
+  coarse:steer(0, 0)
+  local moving_velocity = coarse.player.vx
+  coarse:update(1 / 120)
+  check("force steering preserves momentum",
+    coarse.player.vx > 0 and coarse.player.vx < moving_velocity)
+  check("speed ratio remains normalized",
+    coarse.player.speed_ratio >= 0 and coarse.player.speed_ratio <= 1)
+
+  local combo_board = new_board({})
+  combo_board:finish_tile(combo_board.tiles[0])
+  combo_board:finish_tile(combo_board.tiles[1])
+  check("rapid tiles increase score multiplier", combo_board.combo_multiplier > 1)
+  combo_board:update(4, false)
+  check("score multiplier decays to baseline", combo_board.combo_multiplier == 1)
 
   -- Tiles linked through the maze paint faster than unlinked neighbors.
   board = new_board({})
@@ -146,38 +192,51 @@ local function run()
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
+    local diorama_source = assert(love.filesystem.read("Shaders/diorama.fs.glsl"))
+    check("diorama shader compiles", love.graphics.newShader(diorama_source) ~= nil)
     local Game = require("game")
     local game = Game.new()
     game:update(1 / 60)
     game:draw()
     check("PNG state quilt renders without the legacy tile scene",
       #game.quilt_states == 9 and game.lantern_lights ~= nil)
-    check("progress bar is outside the board",
-      select(2, game:progress_bar_bounds()) > game.layout.oy + game.layout.tile_y * game.board.rows)
+    check("one board spans the complete quilt",
+      game.board.columns == game.quilt_cell_columns * 3
+        and game.board.rows == game.quilt_cell_rows * 3)
     local items = game:collect_items()
     check("quilt can collect board entities",
       #items >= 1)
     local first_board = game.board
-    first_board.player.x, first_board.input_x = first_board.columns, 1
-    check("player crosses into adjacent sub-level", game:move_between_sublevels()
-      and game.current_sublevel == 2 and game.board ~= first_board)
-    game.board.player.x, game.board.input_x = 1, -1
-    check("returning preserves sub-level state", game:move_between_sublevels()
-      and game.current_sublevel == 1 and game.board == first_board)
+    for _, tile in pairs(first_board.tiles) do tile.collision = false end
+    first_board.player.x = game.quilt_cell_columns - 0.1
+    first_board:steer(1, 0)
+    first_board:update(0.5)
+    check("player crosses quilt image boundaries continuously",
+      game.board == first_board and first_board.player.x > game.quilt_cell_columns)
+    first_board.player.x = game.quilt_cell_columns * 2
+    game:update_camera(0, true)
+    check("camera follows across the continuous quilt", game.camera_x > 0)
     local book
     for _, tile in pairs(game.board.tiles) do
       if tile.kind == "book" then book = tile break end
     end
     book.done, book.reveal = true, 1
     check("discovered books add lantern light", #game:collect_lantern_lights() == 2)
-    first_board.player.x, first_board.input_x = first_board.columns, 1
-    check("player can leave a lit object behind", game:move_between_sublevels())
     game:draw()
-    check("inactive sub-level lights remain active", #game.lantern_lights == 2)
+    check("lights remain active while the quilt scrolls", #game.lantern_lights == 2)
     book.reveal = 0.5
     first_board.tweens:to(book, "reveal", 1, 1, "linear")
     game:update(0.5)
-    check("inactive sub-level objects keep updating", book.reveal > 0.5)
+    check("continuous-world objects keep updating", book.reveal > 0.5)
+
+    local old_level = game.level_number
+    local old_quilt = game.quilt_states[1].b64
+    while not game.board.complete do game:shift_up() end
+    check("max flame schedules quilt regeneration", game.complete_timer ~= nil)
+    game.complete_timer = 0
+    game:update(1 / 60)
+    check("max flame recreates the whole quilt",
+      game.level_number == old_level + 1 and game.quilt_states[1].b64 ~= old_quilt)
   end
 
   local subject = {value = 0}
