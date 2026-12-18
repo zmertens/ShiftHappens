@@ -47,7 +47,7 @@ local QUILT_GRID = 3
 local FACING_ROWS = {down = 0, left = 1, right = 2, up = 3}
 local PAPER = {0.93, 0.89, 0.82}
 local MIN_ZOOM, MAX_ZOOM, ZOOM_STEP = 0.7, 2, 0.15
-local TUTORIAL_DURATION, SHIFT_TUTORIAL_AT = 25, 15
+local TUTORIAL_DURATION, BOOK_TUTORIAL_AT, SHIFT_TUTORIAL_AT = 30, 15, 20
 
 local function read_config()
   local contents, err = love.filesystem.read("init.json")
@@ -347,7 +347,9 @@ function Game:progress_bar_bounds()
 end
 
 function Game:shift_up()
-  if self.board:shift() then
+  local shifted, book = self.board:shift()
+  if shifted then
+    self.last_shift_book = book
     self.audio:play("shift", self.board.radius_index)
     self:record_maze_action(MazeStates.ACTION.SHIFT)
     if self.current_maze_state and self.current_maze_state.actions then
@@ -361,7 +363,13 @@ function Game:shift_up()
     local progress = self.board:progress()
     self.effects:flame_burst(bar_x + bar_w * progress, bar_y + 18,
       math.max(16, bar_w * progress), progress)
+    return true
   end
+  if not self.board.complete then
+    local x, y = self:grid_to_pixel(self.board.player.x, self.board.player.y)
+    self.effects:text("Find a book to Shift", x - 72, y - 38, {1, 0.78, 0.32})
+  end
+  return false
 end
 
 function Game:input_vector()
@@ -683,9 +691,12 @@ function Game:draw_hud()
   love.graphics.print(("%d"):format(board.score), 16, 8)
   love.graphics.setFont(self.font)
   love.graphics.print(("Quilt %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
+  local shift_label = ("Shifts: %d"):format(board:shift_count())
+  love.graphics.setColor(board:shift_count() > 0 and {0.72, 0.2, 0.5} or {0.42, 0.3, 0.34})
+  love.graphics.print(shift_label, width - self.font:getWidth(shift_label) - 16, 16)
   if board.combo_multiplier > 1.01 then
     love.graphics.setColor(0.9, 0.22, 0.58)
-    love.graphics.print(("x%.1f"):format(board.combo_multiplier), width - 72, 20)
+    love.graphics.print(("x%.1f"):format(board.combo_multiplier), width - 72, 40)
   end
 
   function Game:draw_tutorial()
@@ -703,7 +714,10 @@ function Game:draw_hud()
     rounded(panel_x, panel_y, panel_w, panel_h, 18)
     love.graphics.setColor(0.3, 0.17, 0.22)
     love.graphics.setFont(self.big_font)
-    love.graphics.printf(phase < SHIFT_TUTORIAL_AT and "Paint the Quilt" or "Shift the Quilt",
+    local title = phase < BOOK_TUTORIAL_AT and "Paint the Quilt"
+      or phase < SHIFT_TUTORIAL_AT and "Collect Books"
+      or "Shift the Quilt"
+    love.graphics.printf(title,
       panel_x + 28, panel_y + 28, panel_w - 56, "center")
     love.graphics.setFont(self.font)
 
@@ -712,20 +726,21 @@ function Game:draw_hud()
       message = "Move across the grid with WASD, the arrow keys, a stick, or the pointer."
     elseif phase < 10 then
       message = "Your brush paints every tile you cross. Color spreading through a tile shows its progress."
-    elseif phase < SHIFT_TUTORIAL_AT then
+    elseif phase < BOOK_TUTORIAL_AT then
       message = "Finish a tile to lift its paper cover, score points, and discover what is hidden below."
-    elseif phase < 20 then
-      message = "Press Shift, E, Y, or Right Shoulder to Shift Up. Each Shift expands your brush."
+    elseif phase < SHIFT_TUTORIAL_AT then
+      message = "Every book you uncover grants one Shift. Books stack in the order you find them."
+    elseif phase < 25 then
+      message = "Press Shift, E, Y, or Right Shoulder. Shifting uses your newest book and expands your brush."
     else
-      message = "Shift also fills a guaranteed section of the flame bar. Fill it to rebuild the quilt."
+      message = "Each book-backed Shift fills a guaranteed section of the flame bar. Fill it to rebuild the quilt."
     end
     love.graphics.printf(message, panel_x + 50, panel_y + 92, panel_w - 100, "center")
 
     local demo_y = panel_y + panel_h - 112
     local tile_size = math.min(58, (panel_w - 150) / 5)
     local first_x = width / 2 - tile_size * 2.4
-    local painted = phase < SHIFT_TUTORIAL_AT and math.min(5, math.floor(phase / 2.4) + 1)
-      or math.min(5, math.floor((phase - SHIFT_TUTORIAL_AT) / 2) + 1)
+    local painted = phase < BOOK_TUTORIAL_AT and math.min(5, math.floor(phase / 2.4) + 1) or 5
     for index = 1, 5 do
       local x = first_x + (index - 1) * tile_size * 1.2
       local fill = index < painted and 1 or (index == painted and (phase * 1.8) % 1 or 0)
@@ -738,6 +753,14 @@ function Game:draw_hud()
         rounded(x + (tile_size - blob) / 2, demo_y + (tile_size - blob) / 2,
           blob, blob, 8 * math.sqrt(fill))
       end
+    end
+    if phase >= BOOK_TUTORIAL_AT then
+      local book_x = first_x + 2 * tile_size * 1.2 + tile_size / 2
+      local book_y = demo_y + tile_size / 2 - 5 * math.sin((phase - BOOK_TUTORIAL_AT) * 3)
+      local book_scale = tile_size * 0.72 / BOOK_SIZE
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(self.book_image, self.book_quads[0][0], book_x, book_y, 0,
+        book_scale, book_scale, BOOK_SIZE / 2, BOOK_SIZE / 2)
     end
 
     local prompt = "Press any button to play"

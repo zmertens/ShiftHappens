@@ -6,14 +6,15 @@ A submission project for GitHub GameOff 2026 gamejam. https://itch.io/jam/game-o
 
 A cozy, diorama-style tile painting game. Every level is a procedurally generated maze of covered paper tiles. Glide your painter anywhere on the board to uncover tiles; completing hidden sub-paths will trigger unique visual effects and awards points. A fully painted tile pops up with a tween, a shine and ripple shader, and a musical chime that climbs the scale as you chain tiles together.
 
-Hidden under random tiles are **books**, **cheese**, **mice**, and **snakes**. Nine generated maze images form one continuous scrolling quilt with one shared playing field, so crossing an image boundary never swaps levels or interrupts movement. Find books as you steer the momentum-driven player rightward. Random collision tiles rebound the player and reveal nearby floor. Speed and rapid discoveries strengthen the neon shader, leave a glow trail, and build a score multiplier that decays after the combo window.
+Hidden under random tiles are **books**, **cheese**, **mice**, and **snakes**. Nine generated maze images form one continuous scrolling quilt with one shared playing field, so crossing an image boundary never swaps levels or interrupts movement. Each gathered book is stacked as one Shift charge, and using Shift consumes the most recently gathered book. Random collision tiles rebound the player and reveal nearby floor. Speed and rapid discoveries strengthen the neon shader, leave a glow trail, and build a score multiplier that decays after the combo window.
 One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
 The maze images are hidden under a paper cover. Painting a tile immediately starts cutting a soft-edged rectangle out of it (`Shaders/cover.fs.glsl`), revealing more of the maze image as paint accumulates; player velocity smears the cut edges and drives the post-process shader. Paint every tile to reveal the whole 3x3 quilt.
 
-On startup, an interruptible tutorial demonstrates movement and painting, introduces
-Shift after 15 seconds, and loops after 25 seconds. Press any keyboard, gamepad,
-mouse, wheel, or touch button to begin playing immediately.
+On startup, an interruptible tutorial demonstrates movement and painting,
+introduces books after 15 seconds and Shift after 20 seconds, then loops after
+30 seconds. Press any keyboard, gamepad, mouse, wheel, or touch button to begin
+playing immediately.
 
 Filling the flame bar triggers a whole-quilt regeneration with nine new images.
 Score only tracks your progress; there is no losing. Progress is written
@@ -121,8 +122,9 @@ HarfBuzz text-shaping library remains enabled.
 | Book power | B | R-trigger | Right click | Double tap |
 | Fullscreen | F | N / A | N / A | N / A |
 
-Each Shift Up advances through the configured brush radii and adds an equal
-share of completion to the flame bar at the bottom of the screen. It also
+Each gathered book adds one Shift to a LIFO stack. Shift Up consumes the most
+recently gathered book, advances through the configured brush radii, and adds an
+equal share of completion to the flame bar at the bottom of the screen. It also
 reveals previously unpainted tiles outside the active brush circle so the board
 visually reflects that progress. Painting and shifting contribute to the same
 progress; when it reaches maximum, the diorama uses the normal completion

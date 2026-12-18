@@ -59,6 +59,7 @@ function Board.new(opts)
     complete = false,
     books_found = 0,
     goal_books = 0,
+    shift_books = {},
     input_x = 0, input_y = 0,
     player = {cell = 0, x = 1, y = 1, vx = 0, vy = 0, facing = "down", moving = false},
   }, Board)
@@ -119,6 +120,10 @@ function Board:progress()
   return math.min(1, self.painted / self.total + self.completion_bonus)
 end
 
+function Board:shift_count()
+  return #self.shift_books
+end
+
 function Board:finish_level(tile)
   if self.complete then return end
   self.complete = true
@@ -145,7 +150,8 @@ function Board:paint_shift_tiles(target_progress)
 end
 
 function Board:shift()
-  if self.complete then return false end
+  if self.complete or #self.shift_books == 0 then return false end
+  local book = table.remove(self.shift_books)
   local shift_steps = math.max(1, #self.radii - 1)
   local target_progress = math.min(1, self:progress() + 1 / shift_steps)
   self.radius_index = math.min(#self.radii, self.radius_index + 1)
@@ -155,7 +161,7 @@ function Board:shift()
   if self:progress() >= 1 then
     self:finish_level(self.tiles[self.player.cell])
   end
-  return true
+  return true, book
 end
 
 -- Free movement: `dx, dy` is the desired direction (each -1..1). The painter
@@ -214,7 +220,10 @@ function Board:finish_tile(tile)
   if tile.kind ~= "plain" then
     self.tweens:to(tile, "reveal", 1, 0.5, "outBack", 0.15)
     local special_points = self:award(Board.POINTS[tile.kind], true)
-    if tile.kind == "book" then self.books_found = self.books_found + 1 end
+    if tile.kind == "book" then
+      self.books_found = self.books_found + 1
+      self.shift_books[#self.shift_books + 1] = {tile_id = tile.id, book = tile.book}
+    end
     if tile.kind == "mouse" then
       self:spawn_wanderer("mouse", tile.id)
     elseif tile.kind == "snake" then

@@ -62,6 +62,10 @@ local function run()
   local shift_events = {}
   local board = new_board(shift_events, {0.75, 1.5, 2.5, 3.5})
   check("starts at first configured radius", board:radius() == 0.75)
+  check("cannot shift without a gathered book", not board:shift())
+  for index = 1, 3 do
+    board.shift_books[index] = {tile_id = index, book = index}
+  end
   check("first shift advances radius", board:shift() and board:radius() == 1.5)
   check("first shift advances progress", math.abs(board:progress() - 1 / 3) < 1e-9)
   check("shift paints tiles outside brush", board.painted > 0)
@@ -78,6 +82,17 @@ local function run()
   local shift_seen = {}
   for _, event in ipairs(shift_events) do shift_seen[event[1]] = true end
   check("shift completion uses level event", shift_seen.level)
+
+  local stack_board = new_board({})
+  for _, tile in pairs(stack_board.tiles) do tile.kind, tile.book = "plain", nil end
+  stack_board.tiles[0].kind, stack_board.tiles[0].book = "book", 11
+  stack_board.tiles[1].kind, stack_board.tiles[1].book = "book", 22
+  stack_board:finish_tile(stack_board.tiles[0])
+  stack_board:finish_tile(stack_board.tiles[1])
+  check("gathered books stack as shifts", stack_board:shift_count() == 2)
+  local shifted, consumed = stack_board:shift()
+  check("shift pops the last gathered book",
+    shifted and consumed.book == 22 and stack_board:shift_count() == 1)
 
   local effects = Effects.new()
   effects:flame_burst(100, 100, 80, 0.5)
@@ -170,6 +185,7 @@ local function run()
   -- A bigger brush paints neighbors; the farthest tile hides the cheese that wakes the mouse.
   events = {}
   board = new_board(events, {0.5, 3.5})
+  board.shift_books[1] = {tile_id = -1, book = 0}
   board:shift()
   board:paint_at(3, 3, board:radius(), 2)
   check("big brush paints many tiles", board.painted > 9)
@@ -209,9 +225,9 @@ local function run()
     local Game = require("game")
     local game = Game.new()
     check("tutorial starts active", game.tutorial_active)
-    game.tutorial_time = 24.9
+    game.tutorial_time = 29.9
     game:update(0.2)
-    check("tutorial loops after 25 seconds", game.tutorial_time < 1)
+    check("tutorial loops after 30 seconds", game.tutorial_time < 1)
     local tutorial_x = game.board.player.x
     game:update(1)
     check("tutorial waits without moving player", game.board.player.x == tutorial_x)
@@ -259,6 +275,9 @@ local function run()
 
     local old_level = game.level_number
     local old_quilt = game.quilt_states[1].b64
+    for index = 1, #game.board.radii - 1 do
+      game.board.shift_books[#game.board.shift_books + 1] = {tile_id = -index, book = index}
+    end
     while not game.board.complete do game:shift_up() end
     check("max flame schedules quilt regeneration", game.complete_timer ~= nil)
     game.complete_timer = 0
