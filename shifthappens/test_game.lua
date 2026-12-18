@@ -36,14 +36,18 @@ local function run()
 
   -- Mazes are perfect: connected, and every cell links back to its neighbors.
   local level = Level.generate(6, 8, 42)
+  local repeated = Level.generate(6, 8, 42)
+  check("gameplay maze uses Lua generator", level.backend == "lua")
   local links, reached = 0, 0
   for id = 0, 47 do
     local cell = level.cells[id]
     check("cell has a distance", cell.distance ~= nil)
+    check("same seed preserves cell distance", repeated.cells[id].distance == cell.distance)
     reached = reached + 1
     for name, other in pairs(cell.links) do
       links = links + 1
       check("links are symmetric", level.cells[other].links[({up = "down", down = "up", left = "right", right = "left"})[name]] == id)
+      check("same seed preserves maze links", repeated.cells[id].links[name] == other)
     end
   end
   check("every cell reachable", reached == 48)

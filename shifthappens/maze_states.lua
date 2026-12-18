@@ -49,9 +49,7 @@ local function native()
   if lib then return lib end
   local candidates = {
     "mazebuilder_8.13.213.dll",
-    "maze.dll",
     "extlibs/mazebuilder_8.13.213.dll",
-    "extlibs/maze.dll",
   }
   for _, path in ipairs(candidates) do
     local loaded, result = pcall(ffi.load, path)

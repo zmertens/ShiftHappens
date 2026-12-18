@@ -174,10 +174,9 @@ collector releases the native tree; `tree:free()` can release it sooner.
 
 Build the `maze_builder_wrapper` target with `MAZE_BUILDER_EXAMPLES=ON`. The
 result is named `mazebuilder_<version>.dll` on Windows or
-`mazebuilder_<version>.so` on Linux. Since the Lua module's default lookup
-expects `maze.dll` or `maze.so`, use `states.load` with the actual library path
-unless you have provided a library under the default name. Shared dependencies
-must also be available to the system loader.
+`mazebuilder_<version>.so` on Linux. This project loads the versioned wrapper
+directly; use `states.load` with its actual path when using a different build.
+Shared dependencies must also be available to the system loader.
 
 From the repository root, for example:
 
