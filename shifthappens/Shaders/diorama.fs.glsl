@@ -8,6 +8,7 @@ uniform vec2 goal_pos;
 uniform float collision_count;
 uniform float parallax;
 uniform float speed;
+uniform vec2 velocity;
 uniform float combo;
 
 float hash21(vec2 p) {
@@ -28,7 +29,11 @@ vec4 effect(vec4 color, Image scene, vec2 uv, vec2 screen_coords) {
     offset.x /= aspect;
     vec2 scene_uv = clamp(uv - offset, 0.0, 1.0);
     scene_uv.x += parallax * (0.5 - scene_uv.y) * 0.08;
-    vec3 rgb = Texel(scene, scene_uv).rgb;
+    // Velocity-driven chromatic split along the direction of travel.
+    vec2 split = velocity * vec2(1.0 / aspect, 1.0) * 0.006;
+    vec3 rgb = vec3(Texel(scene, clamp(scene_uv + split, 0.0, 1.0)).r,
+        Texel(scene, scene_uv).g,
+        Texel(scene, clamp(scene_uv - split, 0.0, 1.0)).b);
 
     // Amazing-inspired animated neon field. This is deliberately a strong
     // post-process, so the effect remains visible over the warm diorama art.

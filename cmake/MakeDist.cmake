@@ -9,7 +9,6 @@ foreach(required IN ITEMS
         "${RUNTIME_DIR}/lua51.dll"
         "${RUNTIME_DIR}/SDL3.dll"
         "${RUNTIME_DIR}/OpenAL32.dll"
-        "${MAZE_DLL}"
         "${MAZE_STATE_DLL}"
         "${MAZE_STATE_CORE_DLL}"
         "${PROJECT_DIR}/LICENSE"
@@ -21,6 +20,7 @@ foreach(required IN ITEMS
     endif()
 endforeach()
 
+file(REMOVE "${OUTPUT_DIR}/maze.dll")
 file(MAKE_DIRECTORY "${OUTPUT_DIR}")
 
 execute_process(
@@ -38,7 +38,6 @@ file(COPY
     "${RUNTIME_DIR}/lua51.dll"
     "${RUNTIME_DIR}/SDL3.dll"
     "${RUNTIME_DIR}/OpenAL32.dll"
-    "${MAZE_DLL}"
     "${MAZE_STATE_DLL}"
     "${MAZE_STATE_CORE_DLL}"
     ${MSVC_DLLS}
