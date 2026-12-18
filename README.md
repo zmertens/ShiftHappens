@@ -9,7 +9,11 @@ A cozy, diorama-style tile painting game. Every level is a procedurally generate
 Hidden under random tiles are **books**, **cheese**, **mice**, and **snakes**. Nine generated maze images form one continuous scrolling quilt with one shared playing field, so crossing an image boundary never swaps levels or interrupts movement. Find books as you steer the momentum-driven player rightward. Random collision tiles rebound the player and reveal nearby floor. Speed and rapid discoveries strengthen the neon shader, leave a glow trail, and build a score multiplier that decays after the combo window.
 One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
-The maze images are hidden under a paper cover. Painting a tile cuts a soft-edged rectangle out of it (`Shaders/cover.fs.glsl`), revealing the maze image beneath; player velocity smears the cut edges and drives the post-process shader. Paint every tile to reveal the whole 3x3 quilt.
+The maze images are hidden under a paper cover. Painting a tile immediately starts cutting a soft-edged rectangle out of it (`Shaders/cover.fs.glsl`), revealing more of the maze image as paint accumulates; player velocity smears the cut edges and drives the post-process shader. Paint every tile to reveal the whole 3x3 quilt.
+
+On startup, an interruptible tutorial demonstrates movement and painting, introduces
+Shift after 15 seconds, and loops after 25 seconds. Press any keyboard, gamepad,
+mouse, wheel, or touch button to begin playing immediately.
 
 Filling the flame bar triggers a whole-quilt regeneration with nine new images.
 Score only tracks your progress; there is no losing. Progress is written
@@ -111,7 +115,8 @@ HarfBuzz text-shaping library remains enabled.
 | Action | Keyboard | Gamepad | Mouse | Touchscreen |
 | --- | --- | --- | --- | --- |
 | Move player | W / A / S / D, arrows | D-pad / left stick | Hold left button and guide player | Drag to glide toward your finger |
-| Shift Up | Shift L/R | Y / RB | Wheel up | Pinch-in |
+| Shift Up | Shift L/R / E | Y / RB | N / A | Pinch-in |
+| Zoom | N / A | N / A | Wheel up / down | N / A |
 | Pause / resume | P | Start | N / A | 3-finger swipe up |
 | Book power | B | R-trigger | Right click | Double tap |
 | Fullscreen | F | N / A | N / A | N / A |

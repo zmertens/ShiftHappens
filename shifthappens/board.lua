@@ -12,7 +12,7 @@ Board.POINTS = {tile = 10, book = 50, mouse = 75, snake = 25, cheese = 100, leve
 Board.BOOK_COUNT = 56
 Board.SPECIAL_KINDS = {"cheese", "mouse", "snake", "book"}
 
-local PAINT_RATE = 2.2
+local PAINT_RATE = 7.2
 local FIXED_DELTA = 1 / 120
 local PLAYER_THRUST = 18
 local PLAYER_MAX_SPEED = 6.4

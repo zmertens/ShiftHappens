@@ -16,7 +16,7 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen_coords) {
     }
     vec2 smear = velocity * 0.1 / mask_size;
     float paint = Texel(mask, clamp(world_uv - smear, 0.0, 1.0)).r;
-    float cut = smoothstep(0.3, 0.7, paint);
+    float cut = smoothstep(0.02, 0.85, paint);
 
     vec2 cell = fract(world_uv * mask_size);
     vec2 edge = min(cell, 1.0 - cell);

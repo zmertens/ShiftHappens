@@ -17,7 +17,8 @@ Board and quilt events:
   Board max-progress event -> complete_timer -> Game:update -> regenerate quilt
 
 Input flow:
-  key/gamepad/wheel/pinch -> shift_up -> Board:shift
+  key/gamepad/pinch -> shift_up -> Board:shift
+  mouse wheel -> bounded grid zoom
   key/gamepad pause -> toggle_pause
   mouse/touch -> pointer -> input_vector -> Board:steer
   paused R key -> new_maze -> next_level
@@ -45,6 +46,8 @@ local BOOK_SIZE = 16
 local QUILT_GRID = 3
 local FACING_ROWS = {down = 0, left = 1, right = 2, up = 3}
 local PAPER = {0.93, 0.89, 0.82}
+local MIN_ZOOM, MAX_ZOOM, ZOOM_STEP = 0.7, 2, 0.15
+local TUTORIAL_DURATION, SHIFT_TUTORIAL_AT = 25, 15
 
 local function read_config()
   local contents, err = love.filesystem.read("init.json")
@@ -101,9 +104,11 @@ function Game.new(config_override)
   self.quilt_states = {}
   self.current_maze_state = nil
   self.camera_x, self.camera_y = 0, 0
+  self.zoom = 1
   self.shader_actions = self.config.shader_actions or {1, 2, 3}
   self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
   self.paused, self.hint_time = false, 9
+  self.tutorial_active, self.tutorial_time = true, 0
   self.pointer, self.touches = nil, {}
   self.player_trail, self.trail_timer = {}, 0
   self.tweens, self.effects = Tween.new(), Effects.new()
@@ -130,9 +135,10 @@ function Game.new(config_override)
     return love.graphics.newShader(assert(love.filesystem.read(self.config.shader)))
   end)
   self.shader = ok and shader or nil
-  local cover_ok, cover_shader = pcall(function()
-    return love.graphics.newShader(assert(love.filesystem.read(self.config.cover_shader or "Shaders/cover.fs.glsl")))
-  end)
+  local cover_source, cover_error =
+    love.filesystem.read(self.config.cover_shader or "Shaders/cover.fs.glsl")
+  assert(cover_source, "Unable to read cover shader: " .. tostring(cover_error))
+  local cover_ok, cover_shader = pcall(love.graphics.newShader, cover_source)
   assert(cover_ok, "Unable to compile cover shader: " .. tostring(cover_shader))
   self.cover_shader = cover_shader
   local flame_source, flame_error = love.filesystem.read(self.config.flame_shader)
@@ -194,8 +200,9 @@ function Game:update_layout(reset_camera)
   local top = 56
   local bottom = 96
   local available_height = height - top - bottom
-  local tile = math.floor(math.min(width * 0.86 / self.quilt_cell_columns,
-    available_height * 0.86 / self.quilt_cell_rows, 72))
+  local base_tile = math.min(width * 0.86 / self.quilt_cell_columns,
+    available_height * 0.86 / self.quilt_cell_rows, 72)
+  local tile = math.max(8, math.floor(base_tile * self.zoom))
   local card_w = tile * self.quilt_cell_columns
   local card_h = tile * self.quilt_cell_rows
   local world_w, world_h = card_w * QUILT_GRID, card_h * QUILT_GRID
@@ -245,6 +252,14 @@ function Game:update_camera(dt, snap)
   self.camera_y = self.camera_y + (target_y - self.camera_y) * blend
   self.layout.ox = metrics.base_x - self.camera_x
   self.layout.oy = metrics.base_y - self.camera_y
+end
+
+function Game:set_zoom(zoom)
+  local next_zoom = math.max(MIN_ZOOM, math.min(MAX_ZOOM, zoom))
+  if math.abs(next_zoom - self.zoom) < 1e-9 then return false end
+  self.zoom = next_zoom
+  self:update_layout()
+  return true
 end
 
 function Game:grid_to_pixel(x, y)
@@ -378,6 +393,10 @@ end
 
 function Game:update(dt)
   self.audio:update(dt)
+  if self.tutorial_active then
+    self.tutorial_time = (self.tutorial_time + dt) % TUTORIAL_DURATION
+    return
+  end
   if self.paused then return end
   self.time = self.time + dt
   self.hint_time = self.hint_time - dt
@@ -669,6 +688,69 @@ function Game:draw_hud()
     love.graphics.print(("x%.1f"):format(board.combo_multiplier), width - 72, 20)
   end
 
+  function Game:draw_tutorial()
+    local width, height = love.graphics.getDimensions()
+    local phase = self.tutorial_time
+    local panel_w = math.min(680, width - 48)
+    local panel_h = math.min(330, height - 120)
+    local panel_x = (width - panel_w) / 2
+    local panel_y = math.max(40, (height - panel_h) / 2 - 20)
+    local pulse = 0.5 + 0.5 * math.sin(self.tutorial_time * 4)
+
+    love.graphics.setColor(0.12, 0.06, 0.1, 0.82)
+    love.graphics.rectangle("fill", 0, 0, width, height)
+    love.graphics.setColor(0.98, 0.91, 0.78, 0.96)
+    rounded(panel_x, panel_y, panel_w, panel_h, 18)
+    love.graphics.setColor(0.3, 0.17, 0.22)
+    love.graphics.setFont(self.big_font)
+    love.graphics.printf(phase < SHIFT_TUTORIAL_AT and "Paint the Quilt" or "Shift the Quilt",
+      panel_x + 28, panel_y + 28, panel_w - 56, "center")
+    love.graphics.setFont(self.font)
+
+    local message
+    if phase < 5 then
+      message = "Move across the grid with WASD, the arrow keys, a stick, or the pointer."
+    elseif phase < 10 then
+      message = "Your brush paints every tile you cross. Color spreading through a tile shows its progress."
+    elseif phase < SHIFT_TUTORIAL_AT then
+      message = "Finish a tile to lift its paper cover, score points, and discover what is hidden below."
+    elseif phase < 20 then
+      message = "Press Shift, E, Y, or Right Shoulder to Shift Up. Each Shift expands your brush."
+    else
+      message = "Shift also fills a guaranteed section of the flame bar. Fill it to rebuild the quilt."
+    end
+    love.graphics.printf(message, panel_x + 50, panel_y + 92, panel_w - 100, "center")
+
+    local demo_y = panel_y + panel_h - 112
+    local tile_size = math.min(58, (panel_w - 150) / 5)
+    local first_x = width / 2 - tile_size * 2.4
+    local painted = phase < SHIFT_TUTORIAL_AT and math.min(5, math.floor(phase / 2.4) + 1)
+      or math.min(5, math.floor((phase - SHIFT_TUTORIAL_AT) / 2) + 1)
+    for index = 1, 5 do
+      local x = first_x + (index - 1) * tile_size * 1.2
+      local fill = index < painted and 1 or (index == painted and (phase * 1.8) % 1 or 0)
+      love.graphics.setColor(PAPER)
+      rounded(x, demo_y, tile_size, tile_size, 8)
+      if fill > 0 then
+        local color = hsv((0.55 + index * 0.13) % 1, 0.42, 0.97)
+        local blob = tile_size * math.sqrt(fill)
+        love.graphics.setColor(color)
+        rounded(x + (tile_size - blob) / 2, demo_y + (tile_size - blob) / 2,
+          blob, blob, 8 * math.sqrt(fill))
+      end
+    end
+
+    local prompt = "Press any button to play"
+    local prompt_w = self.font:getWidth(prompt) + 30
+    local prompt_h = self.font:getHeight() + 18
+    local prompt_x = width - prompt_w - 22
+    local prompt_y = height - prompt_h - 20
+    love.graphics.setColor(1, 0.58 + pulse * 0.2, 0.2, 0.88 + pulse * 0.12)
+    rounded(prompt_x, prompt_y, prompt_w, prompt_h, 9)
+    love.graphics.setColor(0.2, 0.08, 0.08)
+    love.graphics.print(prompt, prompt_x + 15, prompt_y + 9)
+  end
+
   local bar_x, bar_y, bar_w, bar_h = self:progress_bar_bounds()
   local progress = board:progress()
   love.graphics.setColor(0.3, 0.17, 0.22, 0.25)
@@ -756,7 +838,15 @@ function Game:draw()
     love.graphics.setFont(self.font)
     love.graphics.printf("Esc: resume  ·  R: new maze  ·  F: fullscreen", 0, height / 2 + 4, width, "center")
   end
+  if self.tutorial_active then self:draw_tutorial() end
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Game:dismiss_tutorial()
+  if not self.tutorial_active then return false end
+  self.tutorial_active = false
+  self.tutorial_time = 0
+  return true
 end
 
 function Game:toggle_pause()
@@ -771,7 +861,9 @@ function Game:new_maze()
 end
 
 function Game:keypressed(key)
-  if key == "escape" or key == "p" then
+  if self:dismiss_tutorial() then
+    return
+  elseif key == "escape" or key == "p" then
     self:toggle_pause()
   elseif key == "f" then
     love.window.setFullscreen(not love.window.getFullscreen())
@@ -783,7 +875,9 @@ function Game:keypressed(key)
 end
 
 function Game:gamepadpressed(button)
-  if button == "start" then
+  if self:dismiss_tutorial() then
+    return
+  elseif button == "start" then
     self:toggle_pause()
   elseif button == "y" or button == "rightshoulder" then
     self:shift_up()
@@ -791,10 +885,12 @@ function Game:gamepadpressed(button)
 end
 
 function Game:wheelmoved(_, dy)
-  if dy > 0 then self:shift_up() end
+  if self:dismiss_tutorial() then return end
+  if dy ~= 0 then self:set_zoom(self.zoom + (dy > 0 and ZOOM_STEP or -ZOOM_STEP)) end
 end
 
 function Game:mousepressed(x, y, button, istouch)
+  if self:dismiss_tutorial() then return end
   if button == 1 and not istouch and not self.paused then self.pointer = {x = x, y = y} end
 end
 
@@ -807,6 +903,7 @@ function Game:mousereleased(button, istouch)
 end
 
 function Game:touchpressed(id, x, y)
+  if self:dismiss_tutorial() then return end
   self.touches[id] = {start_x = x, start_y = y, x = x, y = y}
   self.pointer = {x = x, y = y}
 end

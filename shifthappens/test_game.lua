@@ -137,6 +137,12 @@ local function run()
   check("speed ratio remains normalized",
     coarse.player.speed_ratio >= 0 and coarse.player.speed_ratio <= 1)
 
+  local painting_board = new_board({})
+  for _, tile in pairs(painting_board.tiles) do tile.collision = false end
+  painting_board:steer(1, 0)
+  painting_board:update(0.8)
+  check("movement paints newly crossed tiles", painting_board.painted > 1)
+
   local combo_board = new_board({})
   combo_board:finish_tile(combo_board.tiles[0])
   combo_board:finish_tile(combo_board.tiles[1])
@@ -198,6 +204,15 @@ local function run()
     check("diorama shader compiles", love.graphics.newShader(diorama_source) ~= nil)
     local Game = require("game")
     local game = Game.new()
+    check("tutorial starts active", game.tutorial_active)
+    game.tutorial_time = 24.9
+    game:update(0.2)
+    check("tutorial loops after 25 seconds", game.tutorial_time < 1)
+    local tutorial_x = game.board.player.x
+    game:update(1)
+    check("tutorial waits without moving player", game.board.player.x == tutorial_x)
+    game:keypressed("space")
+    check("any key dismisses tutorial", not game.tutorial_active and not game.paused)
     game:update(1 / 60)
     game:draw()
     check("PNG state quilt renders without the legacy tile scene",
@@ -218,6 +233,12 @@ local function run()
     first_board.player.x = game.quilt_cell_columns * 2
     game:update_camera(0, true)
     check("camera follows across the continuous quilt", game.camera_x > 0)
+    local initial_zoom = game.zoom
+    game:wheelmoved(0, 1)
+    check("wheel up zooms in by a grid-aware step",
+      game.zoom > initial_zoom and game.layout.tile > 0)
+    for _ = 1, 20 do game:wheelmoved(0, -1) end
+    check("wheel zoom stays within its lower bound", game.zoom >= 0.7)
     local book
     for _, tile in pairs(game.board.tiles) do
       if tile.kind == "book" then book = tile break end
