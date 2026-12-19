@@ -14,7 +14,7 @@ Main lifecycle:
 
 Board and level events:
   Board on_event callback -> Game:on_event -> Audio/Effects/Tween
-  Board level event -> complete_timer -> Game:update -> next_level
+  Board level event -> complete_timer/card flip -> Game:update -> next_level
 
 Input flow:
   key/gamepad/wheel/pinch -> shift_up -> Board:shift
@@ -38,7 +38,8 @@ local COMMENTS = {
   cheese = "nice, cheese",
   mouse = "give a mouse a cookie...",
 }
-local COMPLETE_DELAY = 3
+local COMPLETE_DELAY = 1.2
+local STACK_SIZE = 10
 local BOOK_SIZE = 16
 local FACING_ROWS = {down = 0, left = 1, right = 2, up = 3}
 local PAPER = {0.93, 0.89, 0.82}
@@ -89,7 +90,8 @@ function Game.new(config_override)
   self.config = config_override or read_config()
   self.seed = self.config.seed or love.math.random(1, 1000000)
   self.level_number, self.score = 0, 0
-  self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
+  self.time, self.pulse, self.pulse_origin = 0, 1, {0.5, 0.5}
+  self.tutorial, self.stack = true, {}
   self.paused, self.hint_time = false, 9
   self.pointer, self.touches = nil, {}
   self.tweens, self.effects = Tween.new(), Effects.new()
@@ -128,17 +130,39 @@ function Game.new(config_override)
   return self
 end
 
-function Game:next_level()
-  self.level_number = self.level_number + 1
-  local rows = math.min(10, 5 + self.level_number)
-  self.board = Board.new({
+function Game:create_board(number)
+  local rows = math.min(10, 5 + number)
+  return Board.new({
     rows = rows, columns = rows + 2,
-    seed = self.seed + self.level_number * 7919,
-    score = self.board and self.board.score or 0,
+    seed = self.seed + number * 7919,
     brush_radii = self.config.brush_radii,
     on_event = function(...) self:on_event(...) end,
   })
+end
+
+function Game:fill_stack()
+  while #self.stack < STACK_SIZE do
+    self.stack[#self.stack + 1] = self:create_board(self.level_number + #self.stack)
+  end
+end
+
+function Game:start_game()
+  if not self.tutorial then return end
+  self.tutorial = false
+  self.pointer, self.touches = nil, {}
+  self:fill_stack()
+end
+
+function Game:next_level()
+  local score = self.board and self.board.score or 0
+  if #self.stack > 0 then table.remove(self.stack, 1) end
+  self.level_number = self.level_number + 1
+  if #self.stack == 0 then self.stack[1] = self:create_board(self.level_number) end
+  self.board = self.stack[1]
+  self.board.score = score
+  if not self.tutorial then self:fill_stack() end
   self.complete_timer = nil
+  self.pointer, self.touches = nil, {}
   self:update_layout()
 end
 
@@ -190,7 +214,6 @@ function Game:on_event(name, tile, combo)
     self.complete_timer = COMPLETE_DELAY
     self.effects:flash(0.8, {1, 0.95, 0.7})
     self.effects:burst(width / 2, height / 2, {1, 0.85, 0.4}, 120, 260)
-    self.tweens:to(self, "fade", 1, 0.6, "inOutQuad", COMPLETE_DELAY - 0.6)
     return
   end
   self.effects:text(COMMENTS[name], x - 40, y - 34, {1, 0.95, 0.6})
@@ -211,6 +234,7 @@ function Game:progress_bar_bounds()
 end
 
 function Game:shift_up()
+  if self.tutorial or self.paused or self.complete_timer then return end
   if self.board:shift() then
     self.audio:play("shift", self.board.radius_index)
     self.hint_time = 0
@@ -252,20 +276,20 @@ end
 
 function Game:update(dt)
   self.audio:update(dt)
-  if self.paused then return end
+  if self.paused or self.tutorial then return end
   self.time = self.time + dt
   self.hint_time = self.hint_time - dt
   self.tweens:update(dt)
   self.effects:update(dt)
-  self.board:steer(self:input_vector())
-  self.board:update(dt)
-
   if self.complete_timer then
+    self.board.tweens:update(dt)
     self.complete_timer = self.complete_timer - dt
     if self.complete_timer <= 0 then
       self:next_level()
-      self.tweens:to(self, "fade", 0, 0.8, "inOutQuad")
     end
+  else
+    self.board:steer(self:input_vector())
+    self.board:update(dt)
   end
 end
 
@@ -381,6 +405,24 @@ function Game:draw_scene()
   love.graphics.translate(shake_x, shake_y)
   local plate_x, plate_y = L.ox - 14, L.oy - 14
   local plate_w, plate_h = L.tile * board.columns + 28, L.tile * board.rows + 28
+  for index = #self.stack, 2, -1 do
+    local offset = (index - 1) * 3
+    local shade = (index - 2) / STACK_SIZE
+    love.graphics.setColor(0.55, 0.40, 0.32)
+    rounded(plate_x + offset, plate_y + offset, plate_w, plate_h, 18)
+    love.graphics.setColor(0.93 - shade * 0.12, 0.89 - shade * 0.12, 0.82 - shade * 0.12)
+    rounded(plate_x + offset + 3, plate_y + offset + 3, plate_w - 6, plate_h - 6, 15)
+  end
+  love.graphics.push()
+  if self.complete_timer then
+    local progress = 1 - self.complete_timer / COMPLETE_DELAY
+    local flip = math.max(0, (progress - 0.25) / 0.75)
+    local cx, cy = plate_x + plate_w / 2, plate_y + plate_h / 2
+    love.graphics.translate(cx, cy - flip * plate_h)
+    love.graphics.rotate(-flip * 0.18)
+    love.graphics.scale(1 - flip * 0.15, math.max(0.001, math.cos(flip * math.pi / 2)))
+    love.graphics.translate(-cx, -cy)
+  end
   love.graphics.setColor(0.25, 0.12, 0.15, 0.22)
   rounded(plate_x + 5, plate_y + 9, plate_w, plate_h, 18)
   love.graphics.setColor(0.55, 0.40, 0.32)
@@ -406,6 +448,7 @@ function Game:draw_scene()
   love.graphics.setLineWidth(2)
   love.graphics.circle("line", px, py, board:radius() * L.tile)
   love.graphics.setLineWidth(1)
+  love.graphics.pop()
 
   self.effects:draw()
   love.graphics.pop()
@@ -419,7 +462,8 @@ function Game:draw_hud()
   love.graphics.setColor(0.3, 0.17, 0.22)
   love.graphics.print(("%d"):format(board.score), 16, 8)
   love.graphics.setFont(self.font)
-  love.graphics.print(("Diorama %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
+  love.graphics.print(("Diorama %d  |  %d stacked"):format(self.level_number, #self.stack),
+    16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
 
   local bar_x, bar_y, bar_w, bar_h = self:progress_bar_bounds()
   local progress = board:progress()
@@ -479,35 +523,38 @@ function Game:draw()
   love.graphics.setBlendMode("alpha")
 
   self:draw_hud()
-  if self.fade > 0.01 then
-    love.graphics.setColor(1, 0.95, 0.85, self.fade)
-    love.graphics.rectangle("fill", 0, 0, width, height)
-  end
-  if self.paused then
+  if self.paused or self.tutorial then
     love.graphics.setColor(0.2, 0.1, 0.14, 0.6)
     love.graphics.rectangle("fill", 0, 0, width, height)
     love.graphics.setColor(1, 1, 1)
     love.graphics.setFont(self.big_font)
-    love.graphics.printf("Paused", 0, height / 2 - 50, width, "center")
+    love.graphics.printf(self.tutorial and "Shift Happens" or "Paused", 0, height / 2 - 50, width, "center")
     love.graphics.setFont(self.font)
-    love.graphics.printf("Esc: resume  ·  R: new maze  ·  F: fullscreen", 0, height / 2 + 4, width, "center")
+    local message = self.tutorial
+      and "Move to paint. Shift grows your brush and reveals tiles.\nFinish a diorama to flip it off the ten-level stack.\nEnter / A / click / tap: start"
+      or "Esc: resume  ·  R: new maze  ·  F: fullscreen"
+    love.graphics.printf(message, 0, height / 2 + 4, width, "center")
   end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
 function Game:toggle_pause()
+  if self.tutorial then return end
   self.paused = not self.paused
   self.pointer = nil
 end
 
 function Game:new_maze()
+  self.stack = {}
   self.level_number = self.level_number - 1
   self.seed = self.seed + 1
   self:next_level()
 end
 
 function Game:keypressed(key)
-  if key == "escape" or key == "p" then
+  if self.tutorial then
+    if key == "return" or key == "space" or key == "escape" then self:start_game() end
+  elseif key == "escape" or key == "p" then
     self:toggle_pause()
   elseif key == "f" then
     love.window.setFullscreen(not love.window.getFullscreen())
@@ -519,7 +566,9 @@ function Game:keypressed(key)
 end
 
 function Game:gamepadpressed(button)
-  if button == "start" then
+  if self.tutorial then
+    if button == "a" or button == "start" then self:start_game() end
+  elseif button == "start" then
     self:toggle_pause()
   elseif button == "y" or button == "rightshoulder" then
     self:shift_up()
@@ -531,6 +580,8 @@ function Game:wheelmoved(_, dy)
 end
 
 function Game:mousepressed(x, y, button, istouch)
+  if self.tutorial and button == 1 then self:start_game() return end
+  if self.complete_timer then return end
   if button == 1 and not istouch and not self.paused then self.pointer = {x = x, y = y} end
 end
 
@@ -543,6 +594,8 @@ function Game:mousereleased(button, istouch)
 end
 
 function Game:touchpressed(id, x, y)
+  if self.tutorial then self:start_game() return end
+  if self.paused or self.complete_timer then return end
   self.touches[id] = {start_x = x, start_y = y, x = x, y = y}
   self.pointer = {x = x, y = y}
 end
