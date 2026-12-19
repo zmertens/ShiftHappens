@@ -5,8 +5,13 @@ Effects.__index = Effects
 local MAX_PARTICLES = 400
 
 function Effects.new()
-  return setmetatable({particles = {}, texts = {}, shake_amount = 0, flash_alpha = 0,
-    flash_color = {1, 1, 1}}, Effects)
+  return setmetatable({
+    particles = {},
+    texts = {},
+    shake_amount = 0,
+    flash_alpha = 0,
+    flash_color = { 1, 1, 1 }
+  }, Effects)
 end
 
 function Effects:burst(x, y, color, count, speed)
@@ -14,11 +19,16 @@ function Effects:burst(x, y, color, count, speed)
     if #self.particles >= MAX_PARTICLES then return end
     local angle, velocity = math.random() * math.pi * 2, (0.4 + math.random() * 0.6) * (speed or 90)
     self.particles[#self.particles + 1] = {
-      x = x, y = y, vx = math.cos(angle) * velocity, vy = math.sin(angle) * velocity - 30,
-      life = 0.6 + math.random() * 0.5, age = 0, size = 2 + math.random() * 3, color = color,
+      x = x,
+      y = y,
+      vx = math.cos(angle) * velocity,
+      vy = math.sin(angle) * velocity - 30,
+      life = 0.6 + math.random() * 0.5,
+      age = 0,
+      size = 2 + math.random() * 3,
+      color = color,
     }
   end
-
 end
 
 function Effects:flame_burst(x, y, width, intensity)
@@ -27,19 +37,21 @@ function Effects:flame_burst(x, y, width, intensity)
     if #self.particles >= MAX_PARTICLES then return end
     local heat = math.random()
     self.particles[#self.particles + 1] = {
-      x = x - math.random() * width, y = y + math.random() * 8,
+      x = x - math.random() * width,
+      y = y + math.random() * 8,
       vx = (math.random() * 2 - 1) * 24,
       vy = -(55 + math.random() * 95),
       gravity = -18,
-      life = 0.35 + math.random() * 0.55, age = 0,
+      life = 0.35 + math.random() * 0.55,
+      age = 0,
       size = 2 + math.random() * 4,
-      color = {1, 0.2 + heat * 0.65, 0.04},
+      color = { 1, 0.2 + heat * 0.65, 0.04 },
     }
   end
 end
 
 function Effects:text(text, x, y, color)
-  self.texts[#self.texts + 1] = {text = text, x = x, y = y, age = 0, life = 1.3, color = color or {1, 1, 1}}
+  self.texts[#self.texts + 1] = { text = text, x = x, y = y, age = 0, life = 1.3, color = color or { 1, 1, 1 } }
 end
 
 function Effects:shake(amount)
@@ -48,7 +60,7 @@ end
 
 function Effects:flash(alpha, color)
   self.flash_alpha = math.max(self.flash_alpha, alpha)
-  self.flash_color = color or {1, 1, 1}
+  self.flash_color = color or { 1, 1, 1 }
 end
 
 function Effects:shake_offset()

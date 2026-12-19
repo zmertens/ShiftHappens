@@ -623,7 +623,7 @@ function Game:draw_state_quilt()
     for _, item in ipairs(self:collect_items()) do item.draw() end
     return
   end
-  
+
   local metrics = self.quilt_metrics
   self.quilt_cards = {}
 

@@ -19,7 +19,7 @@ local function run()
     if states then
       local entry = states:put_maze(
         "--rows=3 --columns=3 --algo=dfs -s 42 -d -o PNG --base64",
-        100, {MazeStates.ACTION.FADE_IN})
+        100, { MazeStates.ACTION.FADE_IN })
       check("native MazeStates stores a PNG level",
         entry ~= nil and entry.b64:sub(1, 8) == "iVBORw0K")
       if entry then
@@ -46,7 +46,8 @@ local function run()
     reached = reached + 1
     for name, other in pairs(cell.links) do
       links = links + 1
-      check("links are symmetric", level.cells[other].links[({up = "down", down = "up", left = "right", right = "left"})[name]] == id)
+      check("links are symmetric",
+        level.cells[other].links[({ up = "down", down = "up", left = "right", right = "left" })[name]] == id)
       check("same seed preserves maze links", repeated.cells[id].links[name] == other)
     end
   end
@@ -54,17 +55,22 @@ local function run()
   check("spanning tree edge count", links / 2 == 47)
 
   local function new_board(events, radii)
-    return Board.new({rows = 6, columns = 8, seed = 42, brush_radii = radii,
-      on_event = function(name, tile) events[#events + 1] = {name, tile} end})
+    return Board.new({
+      rows = 6,
+      columns = 8,
+      seed = 42,
+      brush_radii = radii,
+      on_event = function(name, tile) events[#events + 1] = { name, tile } end
+    })
   end
 
   -- Shift walks configured radii and contributes guaranteed completion progress.
   local shift_events = {}
-  local board = new_board(shift_events, {0.75, 1.5, 2.5, 3.5})
+  local board = new_board(shift_events, { 0.75, 1.5, 2.5, 3.5 })
   check("starts at first configured radius", board:radius() == 0.75)
   check("cannot shift without a gathered book", not board:shift())
   for index = 1, 3 do
-    board.shift_books[index] = {tile_id = index, book = index}
+    board.shift_books[index] = { tile_id = index, book = index }
   end
   check("first shift advances radius", board:shift() and board:radius() == 1.5)
   check("first shift advances progress", math.abs(board:progress() - 1 / 3) < 1e-9)
@@ -147,7 +153,7 @@ local function run()
   for _ = 1, 60 do fine:update(1 / 120) end
   check("fixed-step movement is frame-rate independent",
     math.abs(coarse.player.x - fine.player.x) < 1e-9
-      and math.abs(coarse.player.vx - fine.player.vx) < 1e-9)
+    and math.abs(coarse.player.vx - fine.player.vx) < 1e-9)
   coarse:steer(0, 0)
   local moving_velocity = coarse.player.vx
   coarse:update(1 / 120)
@@ -173,8 +179,8 @@ local function run()
   board = new_board({})
   local _, linked_id = next(board.cells[0].links)
   local unlinked_id
-  for _, name in ipairs({"up", "down", "left", "right"}) do
-    local id = ({right = 1, down = 8})[name]
+  for _, name in ipairs({ "up", "down", "left", "right" }) do
+    local id = ({ right = 1, down = 8 })[name]
     if id and not board.cells[0].links[name] then unlinked_id = id end
   end
   if unlinked_id then
@@ -184,8 +190,8 @@ local function run()
 
   -- A bigger brush paints neighbors; the farthest tile hides the cheese that wakes the mouse.
   events = {}
-  board = new_board(events, {0.5, 3.5})
-  board.shift_books[1] = {tile_id = -1, book = 0}
+  board = new_board(events, { 0.5, 3.5 })
+  board.shift_books[1] = { tile_id = -1, book = 0 }
   board:shift()
   board:paint_at(3, 3, board:radius(), 2)
   check("big brush paints many tiles", board.painted > 9)
@@ -242,7 +248,7 @@ local function run()
       #game.quilt_states == 9 and game.cover_image ~= nil)
     check("one board spans the complete quilt",
       game.board.columns == game.quilt_cell_columns * 3
-        and game.board.rows == game.quilt_cell_rows * 3)
+      and game.board.rows == game.quilt_cell_rows * 3)
     local items = game:collect_items()
     check("quilt can collect board entities",
       #items >= 1)
@@ -264,7 +270,10 @@ local function run()
     check("wheel zoom stays within its lower bound", game.zoom >= 0.7)
     local book
     for _, tile in pairs(game.board.tiles) do
-      if tile.kind == "book" then book = tile break end
+      if tile.kind == "book" then
+        book = tile
+        break
+      end
     end
     book.done, book.reveal = true, 1
     game:draw()
@@ -279,7 +288,7 @@ local function run()
     local old_level = game.level_number
     local old_quilt = game.quilt_states[1].b64
     for index = 1, #game.board.radii - 1 do
-      game.board.shift_books[#game.board.shift_books + 1] = {tile_id = -index, book = index}
+      game.board.shift_books[#game.board.shift_books + 1] = { tile_id = -index, book = index }
     end
     while not game.board.complete do game:shift_up() end
     check("max flame schedules quilt regeneration", game.complete_timer ~= nil)
@@ -289,9 +298,9 @@ local function run()
       game.level_number == old_level + 1 and game.quilt_states[1].b64 ~= old_quilt)
     check("completed quilt remains beneath the new quilt",
       #game.completed_quilts == 1
-        and game.completed_quilts[1].level_number == old_level
-        and #game.completed_quilts[1].states == 9
-        and game.completed_quilts[1].states[1].b64 == old_quilt)
+      and game.completed_quilts[1].level_number == old_level
+      and #game.completed_quilts[1].states == 9
+      and game.completed_quilts[1].states[1].b64 == old_quilt)
     check("new quilt drops onto the completed stack",
       game.stack_drop > 0 and game.pending_completed_quilt == nil)
     game:draw()
@@ -307,7 +316,7 @@ local function run()
       #game.completed_quilts == 6 and game.completed_quilts[1].level_number == 3)
   end
 
-  local subject = {value = 0}
+  local subject = { value = 0 }
   local tweens = Tween.new()
   tweens:to(subject, "value", 10, 1, "linear")
   tweens:update(0.5)

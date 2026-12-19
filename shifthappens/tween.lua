@@ -15,7 +15,7 @@ Tween.ease = {
 }
 
 function Tween.new()
-  return setmetatable({active = {}}, Tween)
+  return setmetatable({ active = {} }, Tween)
 end
 
 -- Animate obj[key] from its current value to `to`.
@@ -25,8 +25,14 @@ function Tween:to(obj, key, to, duration, ease, delay)
     if other.obj == obj and other.key == key then table.remove(self.active, index) end
   end
   self.active[#self.active + 1] = {
-    obj = obj, key = key, from = obj[key], to = to, duration = duration,
-    ease = Tween.ease[ease or "outQuad"], delay = delay or 0, elapsed = 0,
+    obj = obj,
+    key = key,
+    from = obj[key],
+    to = to,
+    duration = duration,
+    ease = Tween.ease[ease or "outQuad"],
+    delay = delay or 0,
+    elapsed = 0,
   }
 end
 

@@ -7,10 +7,10 @@ local Tween = require("tween")
 local Board = {}
 Board.__index = Board
 
-Board.DEFAULT_RADII = {0.5, 1.5, 2.5, 3.5}
-Board.POINTS = {tile = 10, book = 50, mouse = 75, snake = 25, cheese = 100, level = 200}
+Board.DEFAULT_RADII = { 0.5, 1.5, 2.5, 3.5 }
+Board.POINTS = { tile = 10, book = 50, mouse = 75, snake = 25, cheese = 100, level = 200 }
 Board.BOOK_COUNT = 56
-Board.SPECIAL_KINDS = {"cheese", "mouse", "snake", "book"}
+Board.SPECIAL_KINDS = { "cheese", "mouse", "snake", "book" }
 
 local PAINT_RATE = 7.2
 local FIXED_DELTA = 1 / 120
@@ -22,8 +22,8 @@ local PATH_BONUS, OFF_PATH = 1.5, 0.7
 local COMBO_WINDOW = 2
 local COMBO_DECAY = 0.75
 local MAX_MULTIPLIER = 5
-local STEPS = {up = {-1, 0}, down = {1, 0}, left = {0, -1}, right = {0, 1}}
-local WANDER_SPEED = {mouse = 2.6, snake = 1.1}
+local STEPS = { up = { -1, 0 }, down = { 1, 0 }, left = { 0, -1 }, right = { 0, 1 } }
+local WANDER_SPEED = { mouse = 2.6, snake = 1.1 }
 local RESTITUTION = 0.72
 local COLLISION_RADIUS = 0.34
 local COLLISION_CHANCE = 0.075
@@ -60,8 +60,9 @@ function Board.new(opts)
     books_found = 0,
     goal_books = 0,
     shift_books = {},
-    input_x = 0, input_y = 0,
-    player = {cell = 0, x = 1, y = 1, vx = 0, vy = 0, facing = "down", moving = false},
+    input_x = 0,
+    input_y = 0,
+    player = { cell = 0, x = 1, y = 1, vx = 0, vy = 0, facing = "down", moving = false },
   }, Board)
 
   local content = Level.rng(opts.seed + 7)
@@ -69,9 +70,19 @@ function Board.new(opts)
   for id = 0, self.total - 1 do
     local cell = self.cells[id]
     local collision = content:next() < COLLISION_CHANCE
-    self.tiles[id] = {id = id, row = cell.row, column = cell.column, distance = cell.distance,
-      paint = 0, done = false, kind = "plain", lift = 0, shine = 1, reveal = 0,
-      collision = id ~= 0 and collision}
+    self.tiles[id] = {
+      id = id,
+      row = cell.row,
+      column = cell.column,
+      distance = cell.distance,
+      paint = 0,
+      done = false,
+      kind = "plain",
+      lift = 0,
+      shine = 1,
+      reveal = 0,
+      collision = id ~= 0 and collision
+    }
     if cell.distance > self.cells[farthest].distance then farthest = id end
   end
   -- Special tiles are hidden in the grid and randomly hold one of the four
@@ -88,7 +99,7 @@ function Board.new(opts)
   self.tiles[farthest].book = nil
   local present = {}
   for _, tile in pairs(self.tiles) do present[tile.kind] = true end
-  for _, kind in ipairs({"book", "mouse", "snake"}) do
+  for _, kind in ipairs({ "book", "mouse", "snake" }) do
     if not present[kind] then
       local candidates = {}
       for id = 1, self.total - 1 do
@@ -211,8 +222,8 @@ function Board:finish_tile(tile)
   self.painted = self.painted + 1
   self.combo = self.combo_timer > 0 and self.combo + 1 or 1
   self.combo_multiplier = self.combo_timer > 0
-    and math.min(MAX_MULTIPLIER, self.combo_multiplier + 0.18)
-    or 1
+      and math.min(MAX_MULTIPLIER, self.combo_multiplier + 0.18)
+      or 1
   self.combo_timer = COMBO_WINDOW
   local tile_points = self:award(Board.POINTS.tile, true)
   self.on_event("tile", tile, self.combo, tile_points)
@@ -222,7 +233,7 @@ function Board:finish_tile(tile)
     local special_points = self:award(Board.POINTS[tile.kind], true)
     if tile.kind == "book" then
       self.books_found = self.books_found + 1
-      self.shift_books[#self.shift_books + 1] = {tile_id = tile.id, book = tile.book}
+      self.shift_books[#self.shift_books + 1] = { tile_id = tile.id, book = tile.book }
     end
     if tile.kind == "mouse" then
       self:spawn_wanderer("mouse", tile.id)
@@ -240,8 +251,15 @@ end
 function Board:spawn_wanderer(kind, cell_id)
   local cell = self.cells[cell_id]
   self.wanderers[#self.wanderers + 1] = {
-    kind = kind, cell = cell_id, x = cell.column, y = cell.row, facing = "down",
-    wait = 0.2, t = 0, moving = false, speed = WANDER_SPEED[kind],
+    kind = kind,
+    cell = cell_id,
+    x = cell.column,
+    y = cell.row,
+    facing = "down",
+    wait = 0.2,
+    t = 0,
+    moving = false,
+    speed = WANDER_SPEED[kind],
   }
 end
 
@@ -279,9 +297,9 @@ local function advance(rng, cells, body, dt)
     if body.wait > 0 then return end
     local options = {}
     for name, id in pairs(cells[body.cell].links) do
-      if id ~= body.previous then options[#options + 1] = {name, id} end
+      if id ~= body.previous then options[#options + 1] = { name, id } end
     end
-    if #options == 0 then options[1] = {next(cells[body.cell].links)} end
+    if #options == 0 then options[1] = { next(cells[body.cell].links) } end
     table.sort(options, function(a, b) return a[2] < b[2] end)
     local pick = options[rng:random(1, #options)]
     body.facing, body.target, body.moving, body.t = pick[1], pick[2], true, 0
@@ -323,8 +341,11 @@ function Board:step(dt, update_player)
     player.speed_ratio = speed / PLAYER_MAX_SPEED
     player.moving = speed > 0.28
     if player.moving then
-      if math.abs(player.vx) > math.abs(player.vy) then player.facing = player.vx > 0 and "right" or "left"
-      else player.facing = player.vy > 0 and "down" or "up" end
+      if math.abs(player.vx) > math.abs(player.vy) then
+        player.facing = player.vx > 0 and "right" or "left"
+      else
+        player.facing = player.vy > 0 and "down" or "up"
+      end
     end
     player.cell = (math.floor(player.y + 0.5) - 1) * self.columns + math.floor(player.x + 0.5) - 1
     self:paint_at(player.x, player.y, self:radius(), dt * PAINT_RATE, player.cell)

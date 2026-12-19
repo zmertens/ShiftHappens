@@ -4,7 +4,7 @@ Audio.__index = Audio
 
 local RATE = 22050
 -- C major pentatonic, two octaves: every combo step stays pleasant.
-local SCALE = {261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00}
+local SCALE = { 261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00 }
 
 local function chime(frequency, duration, volume)
   local samples = math.floor(RATE * duration)
@@ -13,8 +13,8 @@ local function chime(frequency, duration, volume)
     local t = i / RATE
     local envelope = math.min(1, t * 200) * math.exp(-t * 6 / duration)
     local wave = math.sin(2 * math.pi * frequency * t)
-      + 0.35 * math.sin(4 * math.pi * frequency * t)
-      + 0.12 * math.sin(6 * math.pi * frequency * t)
+        + 0.35 * math.sin(4 * math.pi * frequency * t)
+        + 0.12 * math.sin(6 * math.pi * frequency * t)
     data:setSample(i, wave * envelope * volume * 0.5)
   end
   return love.audio.newSource(data, "static")
@@ -49,7 +49,7 @@ function Audio:arpeggio(first, count, step)
     local source = self.notes[math.max(1, math.min(#self.notes, index))]:clone()
     source:setVolume(self.volume)
     -- LÖVE has no scheduler; stagger starts with a tiny queue drained in update().
-    self.queue[#self.queue + 1] = {source = source, delay = i * 0.08}
+    self.queue[#self.queue + 1] = { source = source, delay = i * 0.08 }
   end
 end
 

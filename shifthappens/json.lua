@@ -152,8 +152,13 @@ function json.decode(source)
 end
 
 local encode_escapes = {
-  ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f",
-  ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",
+  ['"'] = '\\"',
+  ["\\"] = "\\\\",
+  ["\b"] = "\\b",
+  ["\f"] = "\\f",
+  ["\n"] = "\\n",
+  ["\r"] = "\\r",
+  ["\t"] = "\\t",
 }
 
 -- Deterministic encoder: object keys are sorted so saved files diff cleanly.
@@ -171,7 +176,7 @@ function json.encode(value)
     elseif kind == "number" then
       assert(item == item and item ~= math.huge and item ~= -math.huge,
         "Cannot encode NaN or infinity as JSON")
-      if item % 1 == 0 and math.abs(item) < 2^53 then
+      if item % 1 == 0 and math.abs(item) < 2 ^ 53 then
         parts[#parts + 1] = ("%d"):format(item)
       else
         parts[#parts + 1] = ("%.14g"):format(item)

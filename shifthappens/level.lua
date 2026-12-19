@@ -12,29 +12,31 @@ function Level.rng(seed)
     state = state * 16807 % 2147483647
     return (state - 1) / 2147483646
   end
+
   function rng:random(low, high)
     return low + math.floor(self:next() * (high - low + 1))
   end
+
   return rng
 end
 
-local OPPOSITE = {up = "down", down = "up", left = "right", right = "left"}
-local STEPS = {up = {-1, 0}, down = {1, 0}, left = {0, -1}, right = {0, 1}}
-local NAMES = {"up", "down", "left", "right"}
+local OPPOSITE = { up = "down", down = "up", left = "right", right = "left" }
+local STEPS = { up = { -1, 0 }, down = { 1, 0 }, left = { 0, -1 }, right = { 0, 1 } }
+local NAMES = { "up", "down", "left", "right" }
 
 local function new_cells(rows, columns)
   local cells = {}
   for row = 1, rows do
     for column = 1, columns do
       local id = (row - 1) * columns + column - 1
-      cells[id] = {id = id, row = row, column = column, links = {}}
+      cells[id] = { id = id, row = row, column = column, links = {} }
     end
   end
   return cells
 end
 
 local function measure_distances(cells)
-  local queue, head = {0}, 1
+  local queue, head = { 0 }, 1
   cells[0].distance = 0
   while head <= #queue do
     local cell = cells[queue[head]]
@@ -51,7 +53,7 @@ end
 local function backtracker(rows, columns, seed)
   local cells = new_cells(rows, columns)
   local rng = Level.rng(seed)
-  local visited, stack = {[0] = true}, {0}
+  local visited, stack = { [0] = true }, { 0 }
   while #stack > 0 do
     local cell = cells[stack[#stack]]
     local options = {}
@@ -59,7 +61,7 @@ local function backtracker(rows, columns, seed)
       local row, column = cell.row + STEPS[name][1], cell.column + STEPS[name][2]
       if row >= 1 and row <= rows and column >= 1 and column <= columns then
         local id = (row - 1) * columns + column - 1
-        if not visited[id] then options[#options + 1] = {name, id} end
+        if not visited[id] then options[#options + 1] = { name, id } end
       end
     end
     if #options == 0 then
