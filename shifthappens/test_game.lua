@@ -225,6 +225,9 @@ local function run()
     local Game = require("game")
     local game = Game.new()
     check("tutorial starts active", game.tutorial_active)
+    check("tutorial publisher icon loads",
+      game.publisher_icon:getWidth() > 0 and game.publisher_icon:getHeight() > 0)
+    game:draw()
     game.tutorial_time = 29.9
     game:update(0.2)
     check("tutorial loops after 30 seconds", game.tutorial_time < 1)
@@ -284,6 +287,24 @@ local function run()
     game:update(1 / 60)
     check("max flame recreates the whole quilt",
       game.level_number == old_level + 1 and game.quilt_states[1].b64 ~= old_quilt)
+    check("completed quilt remains beneath the new quilt",
+      #game.completed_quilts == 1
+        and game.completed_quilts[1].level_number == old_level
+        and #game.completed_quilts[1].states == 9
+        and game.completed_quilts[1].states[1].b64 == old_quilt)
+    check("new quilt drops onto the completed stack",
+      game.stack_drop > 0 and game.pending_completed_quilt == nil)
+    game:draw()
+
+    for level = 2, 8 do
+      game.pending_completed_quilt = {
+        level_number = level,
+        states = game.quilt_states,
+      }
+      game:commit_completed_quilt()
+    end
+    check("completed quilt history stays bounded",
+      #game.completed_quilts == 6 and game.completed_quilts[1].level_number == 3)
   end
 
   local subject = {value = 0}

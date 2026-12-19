@@ -44,6 +44,7 @@ local COMMENTS = {
 local COMPLETE_DELAY = 3
 local BOOK_SIZE = 16
 local QUILT_GRID = 3
+local MAX_COMPLETED_SHEETS = 6
 local FACING_ROWS = { down = 0, left = 1, right = 2, up = 3 }
 local PAPER = { 0.93, 0.89, 0.82 }
 local MIN_ZOOM, MAX_ZOOM, ZOOM_STEP = 0.7, 2, 0.15
@@ -102,6 +103,9 @@ function Game.new(config_override)
   end
   self.state_images = {}
   self.quilt_states = {}
+  self.completed_quilts = {}
+  self.pending_completed_quilt = nil
+  self.stack_drop, self.stack_settle = 0, 0
   self.current_maze_state = nil
   self.camera_x, self.camera_y = 0, 0
   self.zoom = 1
@@ -130,6 +134,7 @@ function Game.new(config_override)
     self.book_image:getWidth() / BOOK_SIZE, self.book_image:getHeight() / BOOK_SIZE)
   self.cheese_image = load_image(self.config.cheese_spritesheet)
   self.cheese_quad = love.graphics.newQuad(16, 96, 16, 16, self.cheese_image:getDimensions())
+  self.publisher_icon = load_image(self.config.publisher_icon)
 
   local ok, shader = pcall(function()
     return love.graphics.newShader(assert(love.filesystem.read(self.config.shader)))
@@ -156,7 +161,19 @@ function Game.new(config_override)
   return self
 end
 
+function Game:commit_completed_quilt()
+  local completed = self.pending_completed_quilt
+  if not completed then return false end
+  self.completed_quilts[#self.completed_quilts + 1] = completed
+  while #self.completed_quilts > MAX_COMPLETED_SHEETS do
+    table.remove(self.completed_quilts, 1)
+  end
+  self.pending_completed_quilt = nil
+  return true
+end
+
 function Game:next_level()
+  local stacked = self:commit_completed_quilt()
   self.level_number = self.level_number + 1
   local rows = math.min(10, 5 + self.level_number)
   local columns = rows + 2
@@ -194,7 +211,10 @@ function Game:next_level()
   self.quilt_cell_columns = columns
   self:apply_state_shader_action()
   self.complete_timer = nil
+  self.stack_settle = 0
+  self.stack_drop = stacked and 1 or 0
   self:update_layout(true)
+  if stacked then self.tweens:to(self, "stack_drop", 0, 0.65, "outBack") end
 end
 
 function Game:update_layout(reset_camera)
@@ -329,6 +349,16 @@ function Game:on_event(name, tile, combo, points)
   self.audio:play(name)
   if name == "level" then
     self:record_maze_action(MazeStates.ACTION.SOLVED)
+    if #self.quilt_states > 0 then
+      local states = {}
+      for index, entry in ipairs(self.quilt_states) do states[index] = entry end
+      self.pending_completed_quilt = {
+        level_number = self.level_number,
+        states = states,
+      }
+    end
+    self.stack_settle = 0
+    self.tweens:to(self, "stack_settle", 1, 0.7, "inOutQuad")
     self.complete_timer = COMPLETE_DELAY
     self.effects:flash(0.8, { 1, 0.95, 0.7 })
     self.effects:burst(width / 2, height / 2, { 1, 0.85, 0.4 }, 120, 260)
@@ -630,11 +660,72 @@ function Game:draw_state_quilt()
   for _, item in ipairs(self:collect_items()) do item.draw() end
 end
 
+function Game:begin_sheet_transform(offset_x, offset_y, scale, rotation)
+  local metrics = self.quilt_metrics
+  local center_x = self.layout.ox + metrics.world_w / 2
+  local center_y = self.layout.oy + metrics.world_h / 2
+  love.graphics.push()
+  love.graphics.translate(center_x + offset_x, center_y + offset_y)
+  love.graphics.rotate(rotation)
+  love.graphics.scale(scale)
+  love.graphics.translate(-center_x, -center_y)
+end
+
+function Game:draw_sheet_backing(shadow_alpha)
+  local metrics = self.quilt_metrics
+  local x, y = self.layout.ox, self.layout.oy
+  love.graphics.setColor(0.13, 0.08, 0.1, shadow_alpha)
+  love.graphics.rectangle("fill", x + 7, y + 9, metrics.world_w, metrics.world_h, 4, 4)
+  love.graphics.setColor(0.96, 0.92, 0.84, 1)
+  love.graphics.rectangle("fill", x - 3, y - 3, metrics.world_w + 6, metrics.world_h + 6, 3, 3)
+end
+
+function Game:draw_quilt_images(states)
+  local metrics = self.quilt_metrics
+  for index, entry in ipairs(states) do
+    local gx = (index - 1) % metrics.grid
+    local gy = math.floor((index - 1) / metrics.grid)
+    local image = self:state_image(entry)
+    local image_w, image_h = image:getDimensions()
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(image,
+      self.layout.ox + gx * metrics.card_w,
+      self.layout.oy + gy * metrics.card_h,
+      0, metrics.card_w / image_w, metrics.card_h / image_h)
+  end
+end
+
+function Game:draw_completed_stack()
+  local count = #self.completed_quilts
+  for index, completed in ipairs(self.completed_quilts) do
+    local depth = count - index + 1
+    local offset_x = (depth % 2 == 0 and -1 or 1) * depth * 2
+    local offset_y = depth * math.max(5, self.layout.tile * 0.1)
+    local scale = 1 - depth * 0.008
+    local rotation = (depth % 2 == 0 and -1 or 1) * depth * 0.0025
+    self:begin_sheet_transform(offset_x, offset_y, scale, rotation)
+    self:draw_sheet_backing(0.12 + depth * 0.015)
+    self:draw_quilt_images(completed.states)
+    love.graphics.setColor(0.28, 0.16, 0.2, 0.35)
+    love.graphics.setLineWidth(1)
+    love.graphics.rectangle("line", self.layout.ox, self.layout.oy,
+      self.quilt_metrics.world_w, self.quilt_metrics.world_h)
+    love.graphics.pop()
+  end
+end
+
 function Game:draw_scene()
   local width, height = love.graphics.getDimensions()
   love.graphics.setColor(1, 1, 1, 1)
   love.graphics.draw(self.backdrop)
+  self:draw_completed_stack()
+  local drop_y = -height * 0.12 * self.stack_drop
+  local settle_y = math.max(4, self.layout.tile * 0.08) * self.stack_settle
+  local scale = 1 + self.stack_drop * 0.025 - self.stack_settle * 0.006
+  self:begin_sheet_transform(0, drop_y + settle_y, scale, self.stack_settle * 0.002)
+  self:draw_sheet_backing(0.2)
   self:draw_state_quilt()
+  love.graphics.pop()
   self.effects:draw()
   self.effects:draw_flash(width, height)
 end
@@ -751,6 +842,36 @@ function Game:draw_hud()
     love.graphics.rectangle("fill", 0, 0, width, height)
     love.graphics.setColor(0.98, 0.91, 0.78, 0.96)
     rounded(panel_x, panel_y, panel_w, panel_h, 18)
+
+    local icon_size = math.min(72, math.max(48, panel_h * 0.2))
+    local side_space = panel_x
+    local publisher_x, publisher_y, publisher_w
+    if side_space >= 150 then
+      publisher_w = math.min(132, side_space - 18)
+      publisher_x = (side_space - publisher_w) / 2
+      publisher_y = math.max(14, panel_y + 12)
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(self.publisher_icon, publisher_x + (publisher_w - icon_size) / 2,
+        publisher_y, 0,
+        icon_size / self.publisher_icon:getWidth(),
+        icon_size / self.publisher_icon:getHeight())
+      love.graphics.setColor(0.98, 0.91, 0.78, 0.92)
+      love.graphics.printf("Flips and Ale gamedev - Shift Happens",
+        publisher_x, publisher_y + icon_size + 8, publisher_w, "center")
+    else
+      icon_size = math.min(icon_size, 56)
+      publisher_w = math.min(260, panel_w - icon_size - 20)
+      publisher_x = panel_x + 14
+      publisher_y = math.max(10, panel_y - icon_size - 12)
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(self.publisher_icon, publisher_x, publisher_y, 0,
+        icon_size / self.publisher_icon:getWidth(),
+        icon_size / self.publisher_icon:getHeight())
+      love.graphics.setColor(0.98, 0.91, 0.78, 0.92)
+      love.graphics.printf("Flips and Ale gamedev - Shift Happens",
+        publisher_x + icon_size + 10, publisher_y + 8, publisher_w, "left")
+    end
+
     love.graphics.setColor(0.3, 0.17, 0.22)
     love.graphics.setFont(self.big_font)
     local title = phase < BOOK_TUTORIAL_AT and "Paint the Quilt"
