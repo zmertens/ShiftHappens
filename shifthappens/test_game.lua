@@ -4,11 +4,8 @@ local Board = require("board")
 local Effects = require("effects")
 local Level = require("level")
 local Tween = require("tween")
-<<<<<<< HEAD
 local Game = require("game")
-=======
 local MazeStates = require("maze_states")
->>>>>>> origin/dev
 
 local function check(label, condition)
   if not condition then error("FAILED: " .. label, 0) end
@@ -268,23 +265,10 @@ local function run()
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
-<<<<<<< HEAD
-    local scene = Game.new()
-    scene:draw()
-    scene:start_game()
-    scene:draw()
-    for id = 0, scene.board.total - 1 do scene.board:finish_tile(scene.board.tiles[id]) end
-    scene:update(0.6)
-    scene:draw()
-    scene:update(0.7)
-    scene:draw()
-    check("rendered transition keeps ten boards", #scene.stack == 10 and scene.level_number == 2)
-=======
     check("cover shader compiles",
       love.graphics.newShader(assert(love.filesystem.read("Shaders/cover.fs.glsl"))) ~= nil)
     local diorama_source = assert(love.filesystem.read("Shaders/diorama.fs.glsl"))
     check("diorama shader compiles", love.graphics.newShader(diorama_source) ~= nil)
-    local Game = require("game")
     local game = Game.new()
     check("tutorial starts active", game.tutorial_active)
     game.tutorial_time = 29.9
@@ -346,7 +330,18 @@ local function run()
     game:update(1 / 60)
     check("max flame recreates the whole quilt",
       game.level_number == old_level + 1 and game.quilt_states[1].b64 ~= old_quilt)
->>>>>>> origin/dev
+    check("quilt transition replenishes the diorama stack", #game.stack == 10)
+
+    local flip_level = game.level_number
+    for id = 0, game.board.total - 1 do
+      if not game.board.tiles[id].done then game.board:finish_tile(game.board.tiles[id]) end
+    end
+    game:update(0.6)
+    game:draw()
+    game:update(0.7)
+    game:draw()
+    check("rendered transition keeps ten boards",
+      #game.stack == 10 and game.level_number == flip_level + 1)
   end
 
   local subject = {value = 0}

@@ -9,23 +9,19 @@ A cozy, diorama-style tile painting game. Every level is a procedurally generate
 Hidden under random tiles are **books**, **cheese**, **mice**, and **snakes**. Nine generated maze images form one continuous scrolling quilt with one shared playing field, so crossing an image boundary never swaps levels or interrupts movement. Each gathered book is stacked as one Shift charge, and using Shift consumes the most recently gathered book. Random collision tiles rebound the player and reveal nearby floor. Speed and rapid discoveries strengthen the neon shader, leave a glow trail, and build a score multiplier that decays after the combo window.
 One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
-<<<<<<< HEAD
-Dismiss the opening tutorial with Enter, Space, Esc, gamepad A/Start, a click,
-or a tap to start playing with ten procedurally generated dioramas stacked.
-Painting every tile flips the top diorama up and off the stack, revealing the
-already-prepared next level without a full-screen fade. One new level is added
-at the bottom after each pop, so the stack stays ten levels deep as play continues.
-Only the active level updates; score carries over and brush size resets per level.
-=======
 The maze images are hidden under a paper cover. Painting a tile immediately starts cutting a soft-edged rectangle out of it (`Shaders/cover.fs.glsl`), revealing more of the maze image as paint accumulates; player velocity smears the cut edges and drives the post-process shader. Paint every tile to reveal the whole 3x3 quilt.
 
 On startup, an interruptible tutorial demonstrates movement and painting,
 introduces books after 15 seconds and Shift after 20 seconds, then loops after
 30 seconds. Press any keyboard, gamepad, mouse, wheel, or touch button to begin
-playing immediately.
+playing immediately with ten procedurally generated dioramas stacked.
 
-Filling the flame bar triggers a whole-quilt regeneration with nine new images.
->>>>>>> origin/dev
+Painting every tile flips the top diorama up and off the stack, revealing the
+already-prepared next board. One new board is added at the bottom after each
+pop, so the stack stays ten levels deep; only the active board updates, score
+carries over, and brush size resets. Each diorama displays a continuous quilt
+of nine generated maze images. Completing the quilt advances to the next
+diorama and generates its nine maze images.
 Score only tracks your progress; there is no losing. Progress is written
 into a JSON file which can also be modified to customize gameplay.
 
