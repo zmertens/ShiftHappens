@@ -5,10 +5,12 @@
     "boink": "SoundFX/boink.ogg",
     "cheese_spritesheet": "Sprites/materials1.png",
     "fonts": ["Fonts/DMSans.ttf", "Fonts/Karla-Regular.ttf"],
+    "cover_shader": "Shaders/cover.fs.glsl",
     "flame_shader": "Shaders/flame.fs.glsl",
     "mouse_spritesheet": "Sprites/mouse.png",
     "music": "SoundFX/Abstract and Strange Drum Loop #5.ogg",
     "player": "Players/mage_f.png",
     "shader": "Shaders/diorama.fs.glsl",
+    "shader_actions": [1, 2, 3],
     "snake_spritesheet": "Sprites/snake spritesheet calciumtrice.png"
 }
