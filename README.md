@@ -123,8 +123,8 @@ Each Shift Up advances through the configured brush radii and adds an equal
 share of completion to the flame bar at the bottom of the screen. It also
 reveals previously unpainted tiles outside the active brush circle so the board
 visually reflects that progress. Painting and shifting contribute to the same
-progress. A final Shift paints all remaining tiles, including those inside the
-brush, before the diorama flips off the stack.
+progress. When combined progress reaches maximum, all remaining tiles are
+painted, including those inside the brush, before the diorama flips off the stack.
 
 ## Mazes
 

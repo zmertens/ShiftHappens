@@ -179,7 +179,13 @@ function Board:finish_tile(tile)
     self.on_event(tile.kind, tile)
   end
 
-  if self.painted == self.total then self:finish_level(tile) end
+  if self:progress() >= 1 then
+    self.completion_bonus = 0
+    for id = 0, self.total - 1 do
+      if not self.tiles[id].done then self:finish_tile(self.tiles[id]) end
+    end
+    self:finish_level(tile)
+  end
 end
 
 function Board:spawn_wanderer(kind, cell_id)

@@ -53,6 +53,34 @@ local function run()
   for _, event in ipairs(shift_events) do shift_seen[event[1]] = true end
   check("shift completion uses level event", shift_seen.level)
 
+  local bonus_events = {}
+  board = new_board(bonus_events, {0.5, 20, 20, 20})
+  board:shift()
+  check("shift retains progress when brush covers board", board.painted == 0 and board.completion_bonus > 0)
+  for id = 0, 30 do
+    local tile = board.tiles[id]
+    board:paint_at(tile.column, tile.row, 0.5, 1)
+  end
+  check("painting below combined maximum does not complete", not board.complete and board:progress() < 1)
+  local tile = board.tiles[31]
+  board:paint_at(tile.column, tile.row, 0.5, 1)
+  check("painting to combined maximum completes", board.complete and board:progress() == 1)
+  check("combined completion clears bonus and paints all tiles",
+    board.completion_bonus == 0 and board.painted == board.total)
+  local tile_events, level_events, expected_score = 0, 0, Board.POINTS.level
+  for id = 0, board.total - 1 do
+    local painted_tile = board.tiles[id]
+    check("combined completion paints each tile", painted_tile.done)
+    expected_score = expected_score + Board.POINTS.tile + (Board.POINTS[painted_tile.kind] or 0)
+  end
+  for _, event in ipairs(bonus_events) do
+    if event[1] == "tile" then tile_events = tile_events + 1 end
+    if event[1] == "level" then level_events = level_events + 1 end
+  end
+  check("combined completion awards each tile once", tile_events == board.total and board.score == expected_score)
+  check("combined completion fires one final level event",
+    level_events == 1 and bonus_events[#bonus_events][1] == "level")
+
   local effects = Effects.new()
   effects:flame_burst(100, 100, 80, 0.5)
   check("shift emits rising flame particles",
