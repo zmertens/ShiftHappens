@@ -4,6 +4,7 @@ local Board = require("board")
 local Effects = require("effects")
 local Level = require("level")
 local Tween = require("tween")
+local Game = require("game")
 local MazeStates = require("maze_states")
 
 local function check(label, condition)
@@ -85,6 +86,7 @@ local function run()
   check("final shift completes", board:shift() and board.complete and board:progress() == 1)
   check("final shift uses largest radius", board:radius() == 3.5)
   check("completed boards ignore shift", not board:shift())
+  check("final shift paints the entire board", board.painted == board.total)
   local shift_seen = {}
   for _, event in ipairs(shift_events) do shift_seen[event[1]] = true end
   check("shift completion uses level event", shift_seen.level)
@@ -221,6 +223,51 @@ local function run()
   check("level completes", board.complete and seen.level)
   check("snakes slither once found", #board.wanderers >= 2)
 
+  -- Tutorial exit prepares the queue; completion consumes existing boards.
+  local game = setmetatable({
+    config = {brush_radii = Board.DEFAULT_RADII}, seed = 42, level_number = 0,
+    tutorial = true, stack = {}, time = 0, hint_time = 9,
+    audio = {update = function() end}, tweens = Tween.new(), effects = Effects.new(),
+    update_layout = function() end, input_vector = function() return 0, 0 end,
+    on_event = function(self, name)
+      if name == "level" then self.complete_timer = 1.2 end
+    end,
+  }, Game)
+  game:next_level()
+  game:update(1)
+  game:shift_up()
+  check("tutorial does not paint or shift", game.board.painted == 0 and game.board.radius_index == 1)
+  game:keypressed("return")
+  check("tutorial exit stacks ten levels", not game.tutorial and #game.stack == 10)
+  local first = game.board
+  game:start_game()
+  check("tutorial exit is idempotent", game.board == first and #game.stack == 10)
+  for _ = 1, 12 do
+    local current, upcoming = game.board, game.stack[2]
+    check("queued boards are unpainted", upcoming.painted == 0 and upcoming.radius_index == 1)
+    check("queued seeds follow progression", upcoming.level.seed == game.seed + (game.level_number + 1) * 7919)
+    for id = 0, current.total - 1 do
+      if not current.tiles[id].done then current:finish_tile(current.tiles[id]) end
+    end
+    local score, x = current.score, current.player.x
+    current:steer(1, 0)
+    game.paused = true
+    game:update(2)
+    check("pause freezes the pop", game.board == current and game.complete_timer == 1.2)
+    game.paused = false
+    game:update(0.2)
+    check("completed painter freezes during flip", current.player.x == x)
+    game:update(1.1)
+    check("pop activates the preloaded board", game.board == upcoming)
+    check("pop preserves score and resets brush", game.board.score == score and game.board.radius_index == 1)
+    check("pop replenishes stack", #game.stack == 10 and game.stack[1] == game.board)
+    check("pop clears completion and pointer input", game.complete_timer == nil and game.pointer == nil)
+  end
+  local old_board, number, score = game.board, game.level_number, game.board.score
+  game:new_maze()
+  check("new maze rebuilds queue at same level", game.board ~= old_board and game.level_number == number
+    and #game.stack == 10 and game.board.score == score)
+
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
@@ -228,7 +275,6 @@ local function run()
       love.graphics.newShader(assert(love.filesystem.read("Shaders/cover.fs.glsl"))) ~= nil)
     local diorama_source = assert(love.filesystem.read("Shaders/diorama.fs.glsl"))
     check("diorama shader compiles", love.graphics.newShader(diorama_source) ~= nil)
-    local Game = require("game")
     local game = Game.new()
     check("tutorial starts active", game.tutorial_active)
     check("tutorial publisher icon loads",
@@ -303,6 +349,7 @@ local function run()
       and game.completed_quilts[1].states[1].b64 == old_quilt)
     check("new quilt drops onto the completed stack",
       game.stack_drop > 0 and game.pending_completed_quilt == nil)
+    check("quilt transition replenishes the diorama stack", #game.stack == 10)
     game:draw()
 
     for level = 2, 8 do
@@ -314,6 +361,17 @@ local function run()
     end
     check("completed quilt history stays bounded",
       #game.completed_quilts == 6 and game.completed_quilts[1].level_number == 3)
+
+    local flip_level = game.level_number
+    for id = 0, game.board.total - 1 do
+      if not game.board.tiles[id].done then game.board:finish_tile(game.board.tiles[id]) end
+    end
+    game:update(0.6)
+    game:draw()
+    game:update(0.7)
+    game:draw()
+    check("rendered transition keeps ten boards",
+      #game.stack == 10 and game.level_number == flip_level + 1)
   end
 
   local subject = { value = 0 }

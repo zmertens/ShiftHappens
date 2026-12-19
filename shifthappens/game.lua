@@ -14,7 +14,7 @@ Main lifecycle:
 
 Board and quilt events:
   Board on_event callback -> Game:on_event -> Audio/Effects/Tween
-  Board max-progress event -> complete_timer -> Game:update -> regenerate quilt
+  Board level event -> complete_timer/card flip -> Game:update -> next_level
 
 Input flow:
   key/gamepad/pinch -> shift_up -> Board:shift
@@ -41,7 +41,8 @@ local COMMENTS = {
   mouse = "give a mouse a cookie...",
   collision = "pinball!",
 }
-local COMPLETE_DELAY = 3
+local COMPLETE_DELAY = 1.2
+local STACK_SIZE = 10
 local BOOK_SIZE = 16
 local QUILT_GRID = 3
 local MAX_COMPLETED_SHEETS = 6
@@ -96,6 +97,7 @@ function Game.new(config_override)
   self.config = config_override or read_config()
   self.seed = self.config.seed or love.math.random(1, 1000000)
   self.level_number, self.score = 0, 0
+  self.tutorial, self.stack = true, {}
   self.maze_states = MazeStates.new()
   if self.maze_states then
     local saved = love.filesystem.read("maze_states.json")
@@ -172,21 +174,49 @@ function Game:commit_completed_quilt()
   return true
 end
 
+function Game:create_board(number)
+  local rows = math.min(10, 5 + number)
+  local columns = rows + 2
+  return Board.new({
+    rows = rows * QUILT_GRID, columns = columns * QUILT_GRID,
+    seed = self.seed + number * 7919,
+    brush_radii = self.config.brush_radii,
+    on_event = function(...) self:on_event(...) end,
+  })
+end
+
+function Game:fill_stack()
+  while #self.stack < STACK_SIZE do
+    self.stack[#self.stack + 1] = self:create_board(self.level_number + #self.stack)
+  end
+end
+
+function Game:start_game()
+  if not self.tutorial then return end
+  self.tutorial = false
+  self.tutorial_active = false
+  self.tutorial_time = 0
+  self.pointer, self.touches = nil, {}
+  self:fill_stack()
+end
+
 function Game:next_level()
   local stacked = self:commit_completed_quilt()
+  local score = self.board and self.board.score or self.score
+  if #self.stack > 0 then table.remove(self.stack, 1) end
   self.level_number = self.level_number + 1
+  if #self.stack == 0 then self.stack[1] = self:create_board(self.level_number) end
+  self.board = self.stack[1]
+  self.board.score = score
+  self.score = score
+  if not self.tutorial then self:fill_stack() end
   local rows = math.min(10, 5 + self.level_number)
   local columns = rows + 2
   local seed = self.seed + self.level_number * 7919
-  self.score = self.board and self.board.score or self.score
-  self.pointer = nil
-  self.touches = {}
-  self.player_trail, self.trail_timer = {}, 0
-
+  self.state_images = {}
+  self.quilt_states = {}
   if self.maze_states then
-    self.state_images = {}
-    self.quilt_states = {}
-    for index = 1, 9 do
+    for index = 1, QUILT_GRID * QUILT_GRID do
       local action_id = self.shader_actions[((self.level_number + index - 2) % #self.shader_actions) + 1]
       local args = ("--rows=%d --columns=%d --algo=dfs -s %d -d -o PNG --base64")
           :format(rows, columns, seed + (index - 1) * 104729)
@@ -195,22 +225,14 @@ function Game:next_level()
       assert(entry, "MazeStates could not generate PNG level: " .. args)
       self.quilt_states[#self.quilt_states + 1] = entry
     end
-    self.current_maze_state = self.quilt_states[1]
     love.filesystem.write("maze_states.json", self.maze_states:to_json(2))
   end
-
-  self.board = Board.new({
-    rows = rows * QUILT_GRID,
-    columns = columns * QUILT_GRID,
-    seed = seed,
-    score = self.score,
-    brush_radii = self.config.brush_radii,
-    on_event = function(...) self:on_event(...) end,
-  })
-  self.quilt_cell_rows = rows
-  self.quilt_cell_columns = columns
+  self.current_maze_state = self.quilt_states[1]
+  self.quilt_cell_rows, self.quilt_cell_columns = rows, columns
+  self.player_trail, self.trail_timer = {}, 0
   self:apply_state_shader_action()
   self.complete_timer = nil
+  self.pointer, self.touches = nil, {}
   self.stack_settle = 0
   self.stack_drop = stacked and 1 or 0
   self:update_layout(true)
@@ -382,6 +404,7 @@ function Game:progress_bar_bounds()
 end
 
 function Game:shift_up()
+  if self.tutorial_active or self.tutorial or self.paused or self.complete_timer then return end
   local shifted, book = self.board:shift()
   if shifted then
     self.last_shift_book = book
@@ -436,8 +459,10 @@ end
 
 function Game:update(dt)
   self.audio:update(dt)
-  if self.tutorial_active then
-    self.tutorial_time = (self.tutorial_time + dt) % TUTORIAL_DURATION
+  if self.tutorial_active or self.tutorial then
+    if self.tutorial_active then
+      self.tutorial_time = (self.tutorial_time + dt) % TUTORIAL_DURATION
+    end
     return
   end
   if self.paused then return end
@@ -445,9 +470,6 @@ function Game:update(dt)
   self.hint_time = self.hint_time - dt
   self.tweens:update(dt)
   self.effects:update(dt)
-  self.board:steer(self:input_vector())
-  self.board:update(dt)
-  self:update_camera(dt)
 
   for index = #self.player_trail, 1, -1 do
     local point = self.player_trail[index]
@@ -468,12 +490,16 @@ function Game:update(dt)
   end
 
   if self.complete_timer then
+    self.board.tweens:update(dt)
     self.complete_timer = self.complete_timer - dt
     if self.complete_timer <= 0 then
       self:next_level()
-      self.tweens:to(self, "fade", 0, 0.8, "inOutQuad")
     end
+  else
+    self.board:steer(self:input_vector())
+    self.board:update(dt)
   end
+  self:update_camera(dt)
 end
 
 function Game:draw_item(image, quad, frame_w, frame_h, x, y, size, flip, scale_extra)
@@ -613,6 +639,21 @@ function Game:state_image(entry)
 end
 
 function Game:draw_state_quilt()
+  local metrics = self.quilt_metrics
+  local plate_x, plate_y = self.layout.ox - 14, self.layout.oy - 14
+  local plate_w, plate_h = metrics.world_w + 28, metrics.world_h + 28
+  local shake_x, shake_y = self.effects:shake_offset()
+  love.graphics.push()
+  love.graphics.translate(shake_x, shake_y)
+  for index = #self.stack, 2, -1 do
+    local offset = (index - 1) * 3
+    local shade = (index - 2) / STACK_SIZE
+    love.graphics.setColor(0.55, 0.40, 0.32)
+    rounded(plate_x + offset, plate_y + offset, plate_w, plate_h, 18)
+    love.graphics.setColor(0.93 - shade * 0.12, 0.89 - shade * 0.12, 0.82 - shade * 0.12)
+    rounded(plate_x + offset + 3, plate_y + offset + 3, plate_w - 6, plate_h - 6, 15)
+  end
+
   if #self.quilt_states == 0 then
     self:draw_bridges()
     for row = 1, self.board.rows do
@@ -621,11 +662,22 @@ function Game:draw_state_quilt()
       end
     end
     for _, item in ipairs(self:collect_items()) do item.draw() end
+    love.graphics.pop()
     return
   end
 
   local metrics = self.quilt_metrics
   self.quilt_cards = {}
+  love.graphics.push()
+  if self.complete_timer then
+    local progress = 1 - self.complete_timer / COMPLETE_DELAY
+    local flip = math.max(0, (progress - 0.25) / 0.75)
+    local cx, cy = plate_x + plate_w / 2, plate_y + plate_h / 2
+    love.graphics.translate(cx, cy - flip * plate_h)
+    love.graphics.rotate(-flip * 0.18)
+    love.graphics.scale(1 - flip * 0.15, math.max(0.001, math.cos(flip * math.pi / 2)))
+    love.graphics.translate(-cx, -cy)
+  end
 
   for index, entry in ipairs(self.quilt_states) do
     local gx = (index - 1) % metrics.grid
@@ -658,6 +710,8 @@ function Game:draw_state_quilt()
     end
   end
   for _, item in ipairs(self:collect_items()) do item.draw() end
+  love.graphics.pop()
+  love.graphics.pop()
 end
 
 function Game:begin_sheet_transform(offset_x, offset_y, scale, rotation)
@@ -820,7 +874,8 @@ function Game:draw_hud()
   love.graphics.setColor(0.3, 0.17, 0.22)
   love.graphics.print(("%d"):format(board.score), 16, 8)
   love.graphics.setFont(self.font)
-  love.graphics.print(("Quilt %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
+  love.graphics.print(("Diorama %d  |  %d stacked"):format(self.level_number, #self.stack),
+    16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
   local shift_label = ("Shifts: %d"):format(board:shift_count())
   love.graphics.setColor(board:shift_count() > 0 and { 0.72, 0.2, 0.5 } or { 0.42, 0.3, 0.34 })
   love.graphics.print(shift_label, width - self.font:getWidth(shift_label) - 16, 16)
@@ -1008,10 +1063,6 @@ function Game:draw()
 
   self:draw_amazing_overlay()
   self:draw_hud()
-  if self.fade > 0.01 then
-    love.graphics.setColor(1, 0.95, 0.85, self.fade)
-    love.graphics.rectangle("fill", 0, 0, width, height)
-  end
   if self.paused then
     love.graphics.setColor(0.2, 0.1, 0.14, 0.6)
     love.graphics.rectangle("fill", 0, 0, width, height)
@@ -1019,25 +1070,28 @@ function Game:draw()
     love.graphics.setFont(self.big_font)
     love.graphics.printf("Paused", 0, height / 2 - 50, width, "center")
     love.graphics.setFont(self.font)
-    love.graphics.printf("Esc: resume  ·  R: new maze  ·  F: fullscreen", 0, height / 2 + 4, width, "center")
+    love.graphics.printf("Esc: resume  ·  R: new maze  ·  F: fullscreen",
+      0, height / 2 + 4, width, "center")
   end
   if self.tutorial_active then self:draw_tutorial() end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
 function Game:dismiss_tutorial()
-  if not self.tutorial_active then return false end
-  self.tutorial_active = false
+  if not self.tutorial_active and not self.tutorial then return false end
+  self:start_game()
   self.tutorial_time = 0
   return true
 end
 
 function Game:toggle_pause()
+  if self.tutorial_active or self.tutorial then return end
   self.paused = not self.paused
   self.pointer = nil
 end
 
 function Game:new_maze()
+  self.stack = {}
   self.level_number = self.level_number - 1
   self.seed = self.seed + 1
   self:next_level()
@@ -1077,6 +1131,7 @@ end
 
 function Game:mousepressed(x, y, button, istouch)
   if self:dismiss_tutorial() then return end
+  if self.complete_timer then return end
   if button == 1 and not istouch and not self.paused then self.pointer = { x = x, y = y } end
 end
 
@@ -1090,6 +1145,7 @@ end
 
 function Game:touchpressed(id, x, y)
   if self:dismiss_tutorial() then return end
+  if self.paused or self.complete_timer then return end
   self.touches[id] = { start_x = x, start_y = y, x = x, y = y }
   self.pointer = { x = x, y = y }
 end
