@@ -9,7 +9,12 @@ A cozy, diorama-style tile painting game. Every level is a procedurally generate
 Hidden under some tiles are **books** which provide special abilities like speed boost and teleport. **snakes** that slither off to wander the maze.
 One special tile hides a **cheese** that wakes a **mouse**, which wanders the maze and helps paint.
 
-Painting every tile completes the diorama and starts a larger one.
+Dismiss the opening tutorial with Enter, Space, Esc, gamepad A/Start, a click,
+or a tap to start playing with ten procedurally generated dioramas stacked.
+Painting every tile flips the top diorama up and off the stack, revealing the
+already-prepared next level without a full-screen fade. One new level is added
+at the bottom after each pop, so the stack stays ten levels deep as play continues.
+Only the active level updates; score carries over and brush size resets per level.
 Score only tracks your progress; there is no losing. Progress is written
 into a JSON file which can also be modified to customize gameplay.
 
@@ -118,8 +123,8 @@ Each Shift Up advances through the configured brush radii and adds an equal
 share of completion to the flame bar at the bottom of the screen. It also
 reveals previously unpainted tiles outside the active brush circle so the board
 visually reflects that progress. Painting and shifting contribute to the same
-progress; when it reaches maximum, the diorama uses the normal completion
-transition.
+progress. A final Shift paints all remaining tiles, including those inside the
+brush, before the diorama flips off the stack.
 
 ## Mazes
 

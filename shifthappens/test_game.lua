@@ -4,6 +4,7 @@ local Board = require("board")
 local Effects = require("effects")
 local Level = require("level")
 local Tween = require("tween")
+local Game = require("game")
 
 local function check(label, condition)
   if not condition then error("FAILED: " .. label, 0) end
@@ -47,6 +48,7 @@ local function run()
   check("final shift completes", board:shift() and board.complete and board:progress() == 1)
   check("final shift uses largest radius", board:radius() == 3.5)
   check("completed boards ignore shift", not board:shift())
+  check("final shift paints the entire board", board.painted == board.total)
   local shift_seen = {}
   for _, event in ipairs(shift_events) do shift_seen[event[1]] = true end
   check("shift completion uses level event", shift_seen.level)
@@ -119,9 +121,64 @@ local function run()
   check("level completes", board.complete and seen.level)
   check("snakes slither once found", #board.wanderers >= 2)
 
+  -- Tutorial exit prepares the queue; completion consumes existing boards.
+  local game = setmetatable({
+    config = {brush_radii = Board.DEFAULT_RADII}, seed = 42, level_number = 0,
+    tutorial = true, stack = {}, time = 0, hint_time = 9,
+    audio = {update = function() end}, tweens = Tween.new(), effects = Effects.new(),
+    update_layout = function() end, input_vector = function() return 0, 0 end,
+    on_event = function(self, name)
+      if name == "level" then self.complete_timer = 1.2 end
+    end,
+  }, Game)
+  game:next_level()
+  game:update(1)
+  game:shift_up()
+  check("tutorial does not paint or shift", game.board.painted == 0 and game.board.radius_index == 1)
+  game:keypressed("return")
+  check("tutorial exit stacks ten levels", not game.tutorial and #game.stack == 10)
+  local first = game.board
+  game:start_game()
+  check("tutorial exit is idempotent", game.board == first and #game.stack == 10)
+  for _ = 1, 12 do
+    local current, upcoming = game.board, game.stack[2]
+    check("queued boards are unpainted", upcoming.painted == 0 and upcoming.radius_index == 1)
+    check("queued seeds follow progression", upcoming.level.seed == game.seed + (game.level_number + 1) * 7919)
+    for id = 0, current.total - 1 do
+      if not current.tiles[id].done then current:finish_tile(current.tiles[id]) end
+    end
+    local score, x = current.score, current.player.x
+    current:steer(1, 0)
+    game.paused = true
+    game:update(2)
+    check("pause freezes the pop", game.board == current and game.complete_timer == 1.2)
+    game.paused = false
+    game:update(0.2)
+    check("completed painter freezes during flip", current.player.x == x)
+    game:update(1.1)
+    check("pop activates the preloaded board", game.board == upcoming)
+    check("pop preserves score and resets brush", game.board.score == score and game.board.radius_index == 1)
+    check("pop replenishes stack", #game.stack == 10 and game.stack[1] == game.board)
+    check("pop clears completion and pointer input", game.complete_timer == nil and game.pointer == nil)
+  end
+  local old_board, number, score = game.board, game.level_number, game.board.score
+  game:new_maze()
+  check("new maze rebuilds queue at same level", game.board ~= old_board and game.level_number == number
+    and #game.stack == 10 and game.board.score == score)
+
   if love and love.graphics then
     local source = assert(love.filesystem.read("Shaders/flame.fs.glsl"))
     check("flame shader compiles", love.graphics.newShader(source) ~= nil)
+    local scene = Game.new()
+    scene:draw()
+    scene:start_game()
+    scene:draw()
+    for id = 0, scene.board.total - 1 do scene.board:finish_tile(scene.board.tiles[id]) end
+    scene:update(0.6)
+    scene:draw()
+    scene:update(0.7)
+    scene:draw()
+    check("rendered transition keeps ten boards", #scene.stack == 10 and scene.level_number == 2)
   end
 
   local subject = {value = 0}
