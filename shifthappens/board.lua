@@ -158,8 +158,11 @@ function Board:shift()
   self.completion_bonus = 0
   self:paint_shift_tiles(target_progress)
   self.completion_bonus = math.max(0, target_progress - self.painted / self.total)
-  if self:progress() >= 1 then
-    self:finish_level(self.tiles[self.player.cell])
+  if target_progress >= 1 then
+    self.completion_bonus = 0
+    for id = 0, self.total - 1 do
+      if not self.tiles[id].done then self:finish_tile(self.tiles[id]) end
+    end
   end
   return true, book
 end
@@ -234,7 +237,7 @@ function Board:finish_tile(tile)
     self.on_event(tile.kind, tile, self.combo, special_points)
   end
 
-  if self:progress() >= 1 then self:finish_level(tile) end
+  if self.painted == self.total then self:finish_level(tile) end
 end
 
 function Board:spawn_wanderer(kind, cell_id)

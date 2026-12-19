@@ -14,9 +14,14 @@ The maze images are hidden under a paper cover. Painting a tile immediately star
 On startup, an interruptible tutorial demonstrates movement and painting,
 introduces books after 15 seconds and Shift after 20 seconds, then loops after
 30 seconds. Press any keyboard, gamepad, mouse, wheel, or touch button to begin
-playing immediately.
+playing immediately with ten procedurally generated dioramas stacked.
 
-Filling the flame bar triggers a whole-quilt regeneration with nine new images.
+Painting every tile flips the top diorama up and off the stack, revealing the
+already-prepared next board. One new board is added at the bottom after each
+pop, so the stack stays ten levels deep; only the active board updates, score
+carries over, and brush size resets. Each diorama displays a continuous quilt
+of nine generated maze images. Completing the quilt advances to the next
+diorama and generates its nine maze images.
 Score only tracks your progress; there is no losing. Progress is written
 into a JSON file which can also be modified to customize gameplay.
 
@@ -127,8 +132,8 @@ recently gathered book, advances through the configured brush radii, and adds an
 equal share of completion to the flame bar at the bottom of the screen. It also
 reveals previously unpainted tiles outside the active brush circle so the board
 visually reflects that progress. Painting and shifting contribute to the same
-progress; when it reaches maximum, the diorama uses the normal completion
-transition.
+progress. A final Shift paints all remaining tiles, including those inside the
+brush, before the diorama flips off the stack.
 
 ## Mazes
 
