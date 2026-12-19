@@ -44,8 +44,8 @@ local COMMENTS = {
 local COMPLETE_DELAY = 3
 local BOOK_SIZE = 16
 local QUILT_GRID = 3
-local FACING_ROWS = {down = 0, left = 1, right = 2, up = 3}
-local PAPER = {0.93, 0.89, 0.82}
+local FACING_ROWS = { down = 0, left = 1, right = 2, up = 3 }
+local PAPER = { 0.93, 0.89, 0.82 }
 local MIN_ZOOM, MAX_ZOOM, ZOOM_STEP = 0.7, 2, 0.15
 local TUTORIAL_DURATION, BOOK_TUTORIAL_AT, SHIFT_TUTORIAL_AT = 30, 15, 20
 
@@ -65,13 +65,13 @@ local function hsv(h, s, v)
   local i = math.floor(h * 6)
   local f = h * 6 - i
   local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
-  local r, g, b = ({v, q, p, p, t, v})[i % 6 + 1], ({t, v, v, q, p, p})[i % 6 + 1],
-    ({p, p, t, v, v, q})[i % 6 + 1]
-  return {r, g, b}
+  local r, g, b = ({ v, q, p, p, t, v })[i % 6 + 1], ({ t, v, v, q, p, p })[i % 6 + 1],
+      ({ p, p, t, v, v, q })[i % 6 + 1]
+  return { r, g, b }
 end
 
 local function mix(a, b, amount)
-  return {a[1] + (b[1] - a[1]) * amount, a[2] + (b[2] - a[2]) * amount, a[3] + (b[3] - a[3]) * amount}
+  return { a[1] + (b[1] - a[1]) * amount, a[2] + (b[2] - a[2]) * amount, a[3] + (b[3] - a[3]) * amount }
 end
 
 local function rounded(x, y, w, h, radius)
@@ -105,8 +105,8 @@ function Game.new(config_override)
   self.current_maze_state = nil
   self.camera_x, self.camera_y = 0, 0
   self.zoom = 1
-  self.shader_actions = self.config.shader_actions or {1, 2, 3}
-  self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, {0.5, 0.5}
+  self.shader_actions = self.config.shader_actions or { 1, 2, 3 }
+  self.time, self.fade, self.pulse, self.pulse_origin = 0, 0, 1, { 0.5, 0.5 }
   self.paused, self.hint_time = false, 9
   self.tutorial_active, self.tutorial_time = true, 0
   self.pointer, self.touches = nil, {}
@@ -119,7 +119,7 @@ function Game.new(config_override)
 
   self.player_image = load_image(self.config.player)
   local pw, ph = self.player_image:getDimensions()
-  self.player_frame = {w = pw / 3, h = ph / 4}
+  self.player_frame = { w = pw / 3, h = ph / 4 }
   self.player_quads = grid(self.player_image, pw / 3, ph / 4, 3, 4)
   self.mouse_image = load_image(self.config.mouse_spritesheet)
   self.mouse_quads = grid(self.mouse_image, 32, 32, 3, 4)
@@ -136,7 +136,7 @@ function Game.new(config_override)
   end)
   self.shader = ok and shader or nil
   local cover_source, cover_error =
-    love.filesystem.read(self.config.cover_shader or "Shaders/cover.fs.glsl")
+      love.filesystem.read(self.config.cover_shader or "Shaders/cover.fs.glsl")
   assert(cover_source, "Unable to read cover shader: " .. tostring(cover_error))
   local cover_ok, cover_shader = pcall(love.graphics.newShader, cover_source)
   assert(cover_ok, "Unable to compile cover shader: " .. tostring(cover_shader))
@@ -146,8 +146,11 @@ function Game.new(config_override)
   local flame_ok, flame_shader = pcall(love.graphics.newShader, flame_source)
   assert(flame_ok, "Unable to compile flame shader: " .. tostring(flame_shader))
   self.flame_shader = flame_shader
-  self.audio = Audio.new({audio_volume = self.config.audio_volume,
-    boink = self.config.boink, music = self.config.music})
+  self.audio = Audio.new({
+    audio_volume = self.config.audio_volume,
+    boink = self.config.boink,
+    music = self.config.music
+  })
 
   self:next_level()
   return self
@@ -169,9 +172,9 @@ function Game:next_level()
     for index = 1, 9 do
       local action_id = self.shader_actions[((self.level_number + index - 2) % #self.shader_actions) + 1]
       local args = ("--rows=%d --columns=%d --algo=dfs -s %d -d -o PNG --base64")
-        :format(rows, columns, seed + (index - 1) * 104729)
+          :format(rows, columns, seed + (index - 1) * 104729)
       local epoch = os.time() + self.level_number + index / 100
-      local entry = self.maze_states:put_maze(args, epoch, {action_id})
+      local entry = self.maze_states:put_maze(args, epoch, { action_id })
       assert(entry, "MazeStates could not generate PNG level: " .. args)
       self.quilt_states[#self.quilt_states + 1] = entry
     end
@@ -216,11 +219,13 @@ function Game:update_layout(reset_camera)
     available_height = available_height,
     base_x = world_w < width and math.floor((width - world_w) / 2) or 0,
     base_y = world_h < available_height
-      and math.floor(top + (available_height - world_h) / 2) or top,
+        and math.floor(top + (available_height - world_h) / 2) or top,
   }
   if reset_camera then self.camera_x, self.camera_y = 0, 0 end
   self.layout = {
-    tile = tile, gap = math.max(3, math.floor(tile * 0.16)), depth = math.max(3, tile * 0.14),
+    tile = tile,
+    gap = math.max(3, math.floor(tile * 0.16)),
+    depth = math.max(3, tile * 0.14),
     tile_x = world_w / board.columns,
     tile_y = world_h / board.rows,
     ox = self.quilt_metrics.base_x - self.camera_x,
@@ -230,8 +235,8 @@ function Game:update_layout(reset_camera)
     self.canvas = love.graphics.newCanvas(width, height)
   end
   self.backdrop = love.graphics.newMesh({
-    {0, 0, 0, 0, 1.00, 0.91, 0.78, 1}, {width, 0, 0, 0, 1.00, 0.91, 0.78, 1},
-    {width, height, 0, 0, 0.90, 0.68, 0.66, 1}, {0, height, 0, 0, 0.90, 0.68, 0.66, 1},
+    { 0,     0,      0, 0, 1.00, 0.91, 0.78, 1 }, { width, 0, 0, 0, 1.00, 0.91, 0.78, 1 },
+    { width, height, 0, 0, 0.90, 0.68, 0.66, 1 }, { 0, height, 0, 0, 0.90, 0.68, 0.66, 1 },
   }, "fan")
   self:update_camera(0, true)
 end
@@ -265,7 +270,7 @@ end
 function Game:grid_to_pixel(x, y)
   local L = self.layout
   return L.ox + (x - 0.5) * (L.tile_x or L.tile),
-    L.oy + (y - 0.5) * (L.tile_y or L.tile)
+      L.oy + (y - 0.5) * (L.tile_y or L.tile)
 end
 
 function Game:tile_color(tile)
@@ -292,11 +297,11 @@ function Game:apply_state_shader_action()
     self.fade = 0.35
     self.tweens:to(self, "fade", 0, 0.8, "inOutQuad")
   elseif action == MazeStates.ACTION.SLIDE then
-    self.pulse_origin = {0.15, 0.5}
+    self.pulse_origin = { 0.15, 0.5 }
     self.pulse = 0.7
     self.tweens:to(self, "pulse", 0.2, 0.7, "inOutQuad")
   elseif action == MazeStates.ACTION.FLAME then
-    self.pulse_origin = {0.5, 0.5}
+    self.pulse_origin = { 0.5, 0.5 }
     self.pulse = 1
   end
 end
@@ -310,32 +315,32 @@ function Game:on_event(name, tile, combo, points)
     self.audio:play("tile", combo)
     self.effects:burst(x, y, color, 10)
     self.effects:shake(1.5)
-    self.pulse, self.pulse_origin = 0, {x / width, y / height}
+    self.pulse, self.pulse_origin = 0, { x / width, y / height }
     self.tweens:to(self, "pulse", 1, 0.9, "linear")
-    self.effects:text("+" .. (points or Board.POINTS.tile), x - 10, y - 20, {1, 1, 1})
+    self.effects:text("+" .. (points or Board.POINTS.tile), x - 10, y - 20, { 1, 1, 1 })
     return
   end
   if name == "collision" then
     self.effects:shake(3)
-    self.effects:burst(x, y, {1, 0.45, 0.18}, 8, 150)
-    self.effects:text(COMMENTS.collision, x - 28, y - 28, {1, 0.7, 0.4})
+    self.effects:burst(x, y, { 1, 0.45, 0.18 }, 8, 150)
+    self.effects:text(COMMENTS.collision, x - 28, y - 28, { 1, 0.7, 0.4 })
     return
   end
   self.audio:play(name)
   if name == "level" then
     self:record_maze_action(MazeStates.ACTION.SOLVED)
     self.complete_timer = COMPLETE_DELAY
-    self.effects:flash(0.8, {1, 0.95, 0.7})
-    self.effects:burst(width / 2, height / 2, {1, 0.85, 0.4}, 120, 260)
+    self.effects:flash(0.8, { 1, 0.95, 0.7 })
+    self.effects:burst(width / 2, height / 2, { 1, 0.85, 0.4 }, 120, 260)
     self.tweens:to(self, "fade", 1, 0.6, "inOutQuad", COMPLETE_DELAY - 0.6)
     return
   end
-  self.effects:text(COMMENTS[name], x - 40, y - 34, {1, 0.95, 0.6})
-  self.effects:text("+" .. (points or Board.POINTS[name]), x - 10, y - 8, {1, 0.85, 0.3})
-  self.effects:burst(x, y, {1, 0.9, 0.5}, name == "cheese" and 40 or 20, 130)
+  self.effects:text(COMMENTS[name], x - 40, y - 34, { 1, 0.95, 0.6 })
+  self.effects:text("+" .. (points or Board.POINTS[name]), x - 10, y - 8, { 1, 0.85, 0.3 })
+  self.effects:burst(x, y, { 1, 0.9, 0.5 }, name == "cheese" and 40 or 20, 130)
   if name == "cheese" then
-    self.effects:flash(0.5, {1, 0.9, 0.5})
-    self.effects:text(COMMENTS.mouse, x - 70, y - 54, {1, 1, 1})
+    self.effects:flash(0.5, { 1, 0.9, 0.5 })
+    self.effects:text(COMMENTS.mouse, x - 70, y - 54, { 1, 1, 1 })
   end
 end
 
@@ -358,7 +363,7 @@ function Game:shift_up()
     end
     self.hint_time = 0
     local x, y = self:grid_to_pixel(self.board.player.x, self.board.player.y)
-    self.effects:burst(x, y, {1, 1, 1}, 8, 60)
+    self.effects:burst(x, y, { 1, 1, 1 }, 8, 60)
     local bar_x, bar_y, bar_w = self:progress_bar_bounds()
     local progress = self.board:progress()
     self.effects:flame_burst(bar_x + bar_w * progress, bar_y + 18,
@@ -367,7 +372,7 @@ function Game:shift_up()
   end
   if not self.board.complete then
     local x, y = self:grid_to_pixel(self.board.player.x, self.board.player.y)
-    self.effects:text("Find a book to Shift", x - 72, y - 38, {1, 0.78, 0.32})
+    self.effects:text("Find a book to Shift", x - 72, y - 38, { 1, 0.78, 0.32 })
   end
   return false
 end
@@ -381,9 +386,9 @@ function Game:input_vector()
   for _, joystick in ipairs(love.joystick.getJoysticks()) do
     if joystick:isGamepad() then
       dx = dx + joystick:getGamepadAxis("leftx") + (joystick:isGamepadDown("dpright") and 1 or 0)
-        - (joystick:isGamepadDown("dpleft") and 1 or 0)
+          - (joystick:isGamepadDown("dpleft") and 1 or 0)
       dy = dy + joystick:getGamepadAxis("lefty") + (joystick:isGamepadDown("dpdown") and 1 or 0)
-        - (joystick:isGamepadDown("dpup") and 1 or 0)
+          - (joystick:isGamepadDown("dpup") and 1 or 0)
     end
   end
   if self.pointer then
@@ -458,7 +463,7 @@ function Game:draw_tile(tile)
 
   love.graphics.setColor(0.25, 0.12, 0.15, 0.18)
   rounded(cx - s / 2 + 2, gy - s / 2 + thick + 3, s, s, corner)
-  love.graphics.setColor(tile.done and mix(color, {0, 0, 0}, 0.3) or {0.74, 0.68, 0.62})
+  love.graphics.setColor(tile.done and mix(color, { 0, 0, 0 }, 0.3) or { 0.74, 0.68, 0.62 })
   rounded(cx - s / 2, cy - s / 2 + thick, s, s + lift, corner)
   love.graphics.setColor(PAPER)
   rounded(cx - s / 2, cy - s / 2, s, s, corner)
@@ -492,11 +497,11 @@ function Game:draw_bridges()
   for id = 0, board.total - 1 do
     local a, links = board.tiles[id], board.cells[id].links
     local ax, ay = self:grid_to_pixel(a.column, a.row)
-    for _, name in ipairs({"right", "down"}) do
+    for _, name in ipairs({ "right", "down" }) do
       local other = links[name] and board.tiles[links[name]]
       if other then
         local source = (a.done and a) or (other.done and other) or nil
-        love.graphics.setColor(source and mix(self:tile_color(source), PAPER, 0.35) or {0.86, 0.80, 0.73})
+        love.graphics.setColor(source and mix(self:tile_color(source), PAPER, 0.35) or { 0.86, 0.80, 0.73 })
         if name == "right" then
           love.graphics.rectangle("fill", ax + size / 2 - 2, ay - size * 0.2, L.gap + 4, size * 0.4)
         else
@@ -517,39 +522,51 @@ function Game:collect_items(board, include_player)
       local bob = math.sin(self.time * 3 + tile.id) * 2
       local top = y - tile.lift * L.depth
       if tile.kind == "book" then
-        items[#items + 1] = {y = y, draw = function()
-          self:draw_item(self.book_image, self.book_quads[math.floor(tile.book / 8)][tile.book % 8],
-            BOOK_SIZE, BOOK_SIZE, x, top + L.tile * 0.2 + bob, L.tile * 0.55, false, tile.reveal)
-        end}
+        items[#items + 1] = {
+          y = y,
+          draw = function()
+            self:draw_item(self.book_image, self.book_quads[math.floor(tile.book / 8)][tile.book % 8],
+              BOOK_SIZE, BOOK_SIZE, x, top + L.tile * 0.2 + bob, L.tile * 0.55, false, tile.reveal)
+          end
+        }
       elseif tile.kind == "cheese" then
-        items[#items + 1] = {y = y, draw = function()
-          self:draw_item(self.cheese_image, self.cheese_quad, 16, 16, x, top + L.tile * 0.2 + bob,
-            L.tile * 0.55, false, tile.reveal)
-        end}
+        items[#items + 1] = {
+          y = y,
+          draw = function()
+            self:draw_item(self.cheese_image, self.cheese_quad, 16, 16, x, top + L.tile * 0.2 + bob,
+              L.tile * 0.55, false, tile.reveal)
+          end
+        }
       end
     end
   end
   for _, body in ipairs(board.wanderers) do
     local x, y = self:grid_to_pixel(body.x, body.y)
-    items[#items + 1] = {y = y, draw = function()
-      if body.kind == "mouse" then
-        local quad = self.mouse_quads[FACING_ROWS[body.facing]][math.floor(self.time * 8) % 3]
-        self:draw_item(self.mouse_image, quad, 32, 32, x, y + L.tile * 0.35, L.tile * 0.8)
-      else
-        local quad = self.snake_quads[0][math.floor(self.time * 8) % 10]
-        self:draw_item(self.snake_image, quad, 32, 32, x, y + L.tile * 0.4, L.tile * 0.9, body.facing == "left")
+    items[#items + 1] = {
+      y = y,
+      draw = function()
+        if body.kind == "mouse" then
+          local quad = self.mouse_quads[FACING_ROWS[body.facing]][math.floor(self.time * 8) % 3]
+          self:draw_item(self.mouse_image, quad, 32, 32, x, y + L.tile * 0.35, L.tile * 0.8)
+        else
+          local quad = self.snake_quads[0][math.floor(self.time * 8) % 10]
+          self:draw_item(self.snake_image, quad, 32, 32, x, y + L.tile * 0.4, L.tile * 0.9, body.facing == "left")
+        end
       end
-    end}
+    }
   end
   if include_player then
     local player = board.player
     local px, py = self:grid_to_pixel(player.x, player.y)
-    items[#items + 1] = {y = py + 1, draw = function()
-      local frame = player.moving and math.floor(self.time * 10) % 3 or 1
-      local quad = self.player_quads[FACING_ROWS[player.facing]][frame]
-      self:draw_item(self.player_image, quad, self.player_frame.w, self.player_frame.h,
-        px, py + L.tile * 0.4, L.tile * 0.95)
-    end}
+    items[#items + 1] = {
+      y = py + 1,
+      draw = function()
+        local frame = player.moving and math.floor(self.time * 10) % 3 or 1
+        local quad = self.player_quads[FACING_ROWS[player.facing]][frame]
+        self:draw_item(self.player_image, quad, self.player_frame.w, self.player_frame.h,
+          px, py + L.tile * 0.4, L.tile * 0.95)
+      end
+    }
   end
   table.sort(items, function(a, b) return a.y < b.y end)
   return items
@@ -566,7 +583,17 @@ function Game:state_image(entry)
 end
 
 function Game:draw_state_quilt()
-  if #self.quilt_states == 0 then return end
+  if #self.quilt_states == 0 then
+    self:draw_bridges()
+    for row = 1, self.board.rows do
+      for column = 1, self.board.columns do
+        self:draw_tile(self.board.tiles[(row - 1) * self.board.columns + column - 1])
+      end
+    end
+    for _, item in ipairs(self:collect_items()) do item.draw() end
+    return
+  end
+  
   local metrics = self.quilt_metrics
   self.quilt_cards = {}
 
@@ -588,6 +615,18 @@ function Game:draw_state_quilt()
   end
 
   self:draw_cover()
+  for _, tile in pairs(self.board.tiles) do
+    if tile.collision and not tile.done then
+      local cx, cy = self:grid_to_pixel(tile.column, tile.row)
+      local pin = (self.layout.tile - self.layout.gap) * 0.22
+      love.graphics.setColor(0.22, 0.08, 0.04, 0.55)
+      love.graphics.circle("fill", cx + 1, cy + 2, pin)
+      love.graphics.setColor(1, 0.42, 0.16, 0.95)
+      love.graphics.circle("fill", cx, cy, pin * 0.72)
+      love.graphics.setColor(1, 0.86, 0.42, 1)
+      love.graphics.circle("fill", cx - pin * 0.16, cy - pin * 0.16, pin * 0.24)
+    end
+  end
   for _, item in ipairs(self:collect_items()) do item.draw() end
 end
 
@@ -624,10 +663,10 @@ function Game:draw_cover()
   local shader = self.cover_shader
   love.graphics.setShader(shader)
   shader:send("mask", self.cover_image)
-  shader:send("world_origin", {L.ox, L.oy})
-  shader:send("world_size", {metrics.world_w, metrics.world_h})
-  shader:send("mask_size", {self.board.columns, self.board.rows})
-  shader:send("velocity", {player.vx or 0, player.vy or 0})
+  shader:send("world_origin", { L.ox, L.oy })
+  shader:send("world_size", { metrics.world_w, metrics.world_h })
+  shader:send("mask_size", { self.board.columns, self.board.rows })
+  shader:send("velocity", { player.vx or 0, player.vy or 0 })
   shader:send("time", self.time)
   love.graphics.setColor(1, 1, 1, 1)
   love.graphics.rectangle("fill", L.ox, L.oy, metrics.world_w, metrics.world_h)
@@ -692,7 +731,7 @@ function Game:draw_hud()
   love.graphics.setFont(self.font)
   love.graphics.print(("Quilt %d"):format(self.level_number), 16 + self.big_font:getWidth(tostring(board.score)) + 14, 20)
   local shift_label = ("Shifts: %d"):format(board:shift_count())
-  love.graphics.setColor(board:shift_count() > 0 and {0.72, 0.2, 0.5} or {0.42, 0.3, 0.34})
+  love.graphics.setColor(board:shift_count() > 0 and { 0.72, 0.2, 0.5 } or { 0.42, 0.3, 0.34 })
   love.graphics.print(shift_label, width - self.font:getWidth(shift_label) - 16, 16)
   if board.combo_multiplier > 1.01 then
     love.graphics.setColor(0.9, 0.22, 0.58)
@@ -715,8 +754,8 @@ function Game:draw_hud()
     love.graphics.setColor(0.3, 0.17, 0.22)
     love.graphics.setFont(self.big_font)
     local title = phase < BOOK_TUTORIAL_AT and "Paint the Quilt"
-      or phase < SHIFT_TUTORIAL_AT and "Collect Books"
-      or "Shift the Quilt"
+        or phase < SHIFT_TUTORIAL_AT and "Collect Books"
+        or "Shift the Quilt"
     love.graphics.printf(title,
       panel_x + 28, panel_y + 28, panel_w - 56, "center")
     love.graphics.setFont(self.font)
@@ -782,8 +821,8 @@ function Game:draw_hud()
     love.graphics.setShader(self.flame_shader)
     self.flame_shader:send("time", self.time)
     self.flame_shader:send("intensity", progress)
-    self.flame_shader:send("bar_origin", {bar_x, bar_y})
-    self.flame_shader:send("bar_size", {bar_w, bar_h})
+    self.flame_shader:send("bar_origin", { bar_x, bar_y })
+    self.flame_shader:send("bar_size", { bar_w, bar_h })
     love.graphics.setColor(1, 1, 1, 1)
     rounded(bar_x, bar_y, math.max(8, bar_w * progress), bar_h, 8)
     love.graphics.setShader()
@@ -829,9 +868,9 @@ function Game:draw()
     local board = self.board
     local player = board.player
     local player_x, player_y = self:grid_to_pixel(player.x, player.y)
-    self.shader:send("player_pos", {player_x / width, player_y / height})
+    self.shader:send("player_pos", { player_x / width, player_y / height })
     local goal_x, goal_y = self:grid_to_pixel(board.goal_column, board.goal_row)
-    self.shader:send("goal_pos", {goal_x / width, goal_y / height})
+    self.shader:send("goal_pos", { goal_x / width, goal_y / height })
     local collisions = 0
     for _, tile in pairs(board.tiles) do
       if tile.collision and not tile.done then collisions = collisions + 1 end
@@ -839,7 +878,7 @@ function Game:draw()
     self.shader:send("collision_count", collisions)
     self.shader:send("parallax", (player.x / board.columns - 0.5) * 0.18)
     self.shader:send("speed", player.speed_ratio or 0)
-    self.shader:send("velocity", {(player.vx or 0) / 6.4, (player.vy or 0) / 6.4})
+    self.shader:send("velocity", { (player.vx or 0) / 6.4, (player.vy or 0) / 6.4 })
     self.shader:send("combo", (board.combo_multiplier - 1) / 4)
   end
   love.graphics.draw(self.canvas)
@@ -891,7 +930,10 @@ function Game:keypressed(key)
   elseif key == "f" then
     love.window.setFullscreen(not love.window.getFullscreen())
   elseif self.paused then
-    if key == "r" then self:new_maze() self:toggle_pause() end
+    if key == "r" then
+      self:new_maze()
+      self:toggle_pause()
+    end
   elseif key == "lshift" or key == "rshift" or key == "e" then
     self:shift_up()
   end
@@ -914,7 +956,7 @@ end
 
 function Game:mousepressed(x, y, button, istouch)
   if self:dismiss_tutorial() then return end
-  if button == 1 and not istouch and not self.paused then self.pointer = {x = x, y = y} end
+  if button == 1 and not istouch and not self.paused then self.pointer = { x = x, y = y } end
 end
 
 function Game:mousemoved(x, y, _, _, istouch)
@@ -927,15 +969,15 @@ end
 
 function Game:touchpressed(id, x, y)
   if self:dismiss_tutorial() then return end
-  self.touches[id] = {start_x = x, start_y = y, x = x, y = y}
-  self.pointer = {x = x, y = y}
+  self.touches[id] = { start_x = x, start_y = y, x = x, y = y }
+  self.pointer = { x = x, y = y }
 end
 
 function Game:touchmoved(id, x, y)
   local touch = self.touches[id]
   if not touch then return end
   touch.x, touch.y = x, y
-  self.pointer = {x = x, y = y}
+  self.pointer = { x = x, y = y }
   local count, raised, first, second = 0, true
   for _, other in pairs(self.touches) do
     count = count + 1

@@ -2,8 +2,17 @@
 -- ShiftHappens keeps working with its Lua maze generator when the native
 -- wrapper DLL is not available.
 local ok, ffi = pcall(require, "ffi")
-if not ok then return {available = function() return false end} end
-
+if not ok then return { available = function() return false end } end
+if not ok then
+  return {
+    available = function() return false end,
+    new = function() return nil end,
+    IN_ORDER = 0,
+    PRE_ORDER = 1,
+    POST_ORDER = 2,
+    ACTION = { FADE_IN = 1, SLIDE = 2, FLAME = 3, SOLVED = 4, SHIFT = 5 },
+  }
+end
 if not pcall(ffi.typeof, "mb_state_view") then
   ffi.cdef [[
     typedef struct mb_state_tree mb_state_tree;
@@ -41,7 +50,7 @@ end
 
 local M = {}
 M.IN_ORDER, M.PRE_ORDER, M.POST_ORDER = 0, 1, 2
-M.ACTION = {FADE_IN = 1, SLIDE = 2, FLAME = 3, SOLVED = 4, SHIFT = 5}
+M.ACTION = { FADE_IN = 1, SLIDE = 2, FLAME = 3, SOLVED = 4, SHIFT = 5 }
 
 local lib
 
@@ -110,7 +119,7 @@ local function to_ids(actions)
   return ids, count
 end
 
-local PUT_RESULT = {[1] = "inserted", [0] = "replaced"}
+local PUT_RESULT = { [1] = "inserted", [0] = "replaced" }
 local Tree = {}
 Tree.__index = Tree
 
@@ -119,7 +128,7 @@ function M.new()
   if not c then return nil end
   local handle = c.mb_tree_new()
   if handle == nil then return nil end
-  return setmetatable({_h = ffi.gc(handle, c.mb_tree_free), _lib = c}, Tree)
+  return setmetatable({ _h = ffi.gc(handle, c.mb_tree_free), _lib = c }, Tree)
 end
 
 function Tree:free()
@@ -130,7 +139,9 @@ function Tree:free()
 end
 
 function Tree:size() return tonumber(self._lib.mb_tree_size(self._h)) end
+
 function Tree:height() return tonumber(self._lib.mb_tree_height(self._h)) end
+
 function Tree:clear() return tonumber(self._lib.mb_tree_clear(self._h)) end
 
 function Tree:put_maze(args, epoch, actions)
